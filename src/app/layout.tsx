@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "VMS",
   description:
-    "Unified platform for corrective & preventive maintenance, implementations, POCs, service numbers, pipeline, RBAC, and scheduled email alerts.",
+    "Unified platform for corrective & preventive maintenance, implementations, POCs, service numbers, RBAC, and scheduled email alerts.",
 };
 
 export default function RootLayout({

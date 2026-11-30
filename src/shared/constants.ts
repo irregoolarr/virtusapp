@@ -32,7 +32,6 @@ export const IMPLEMENTATION_STAGES = ["Kickoff", "Configuration", "UAT / Staging
 export const POC_STAGES = ["Scoping", "Active Trial", "Evaluation", "Approved"] as const;
 export const POC_OUTCOMES = ["Pending", "Success", "Extended", "Dropped"] as const;
 
-export const PIPELINE_STAGES = ["Contacted", "Negotiation", "Offer Sent", "Deal Closed"] as const;
 
 export const CUSTOMER_TIERS = ["Enterprise", "Mid-Market", "SMB"] as const;
 export const CUSTOMER_STATUSES = ["Active", "Onboarding", "Prospect", "Inactive"] as const;
@@ -55,13 +54,13 @@ export const EVENT_TYPES = [
   "Weekly Report",
   "Custom Event",
 ] as const;
-export const EVENT_MODULES = ["corrective", "preventive", "implementation", "poc", "service", "pipeline", "general"] as const;
+export const EVENT_MODULES = ["corrective", "preventive", "implementation", "poc", "service", "general"] as const;
 export const EVENT_RECURRENCES = ["Once", "Daily", "Weekly", "Monthly"] as const;
 export const EVENT_STATUSES = ["Scheduled", "Sent", "Paused", "Failed"] as const;
 
 export const AVAILABILITIES = ["Online", "On Duty", "Away", "Offline"] as const;
 
-export const COMMENT_ENTITY_TYPES = ["corrective", "preventive", "implementation", "poc", "pipeline", "customer"] as const;
+export const COMMENT_ENTITY_TYPES = ["corrective", "preventive", "implementation", "poc", "customer"] as const;
 
 /** Max upload size through the app (stored in PostgreSQL, or relayed to Google Drive). */
 export const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;

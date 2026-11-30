@@ -6,7 +6,6 @@ import {
   db,
   emailAlertLogs,
   implementations,
-  pipelineDeals,
   pocRecords,
   preventiveMaintenances,
   serviceNumbers,
@@ -19,24 +18,23 @@ import { reportEmailSchema } from "@/shared/schemas";
 import type { z } from "zod";
 
 async function loadReportData() {
-  const [cm, pm, imp, poc, deals, srv, cust, alertLogs] = await Promise.all([
+  const [cm, pm, imp, poc, srv, cust, alertLogs] = await Promise.all([
     db.select().from(correctiveMaintenances).orderBy(desc(correctiveMaintenances.createdAt)),
     db.select().from(preventiveMaintenances).orderBy(desc(preventiveMaintenances.scheduledDate)),
     db.select().from(implementations).orderBy(desc(implementations.createdAt)),
     db.select().from(pocRecords).orderBy(desc(pocRecords.createdAt)),
-    db.select().from(pipelineDeals).orderBy(desc(pipelineDeals.createdAt)),
     db.select().from(serviceNumbers).orderBy(serviceNumbers.endDate),
     db.select().from(customers),
     db.select().from(emailAlertLogs).orderBy(desc(emailAlertLogs.sentAt)).limit(25),
   ]);
-  return { cm, pm, imp, poc, deals, srv, cust, alertLogs };
+  return { cm, pm, imp, poc, srv, cust, alertLogs };
 }
 
 type ReportData = Awaited<ReturnType<typeof loadReportData>>;
 
 /** CSV export; `scope` is "all" or a single section such as "corrective". */
 export async function buildReportCsv(scope: string): Promise<string> {
-  const { cm, pm, imp, poc, deals, srv } = await loadReportData();
+  const { cm, pm, imp, poc, srv } = await loadReportData();
   const lines: string[] = [];
   if (scope === "corrective" || scope === "all") {
     lines.push("SECTION,CODE,TITLE,STATUS,SEVERITY_OR_TIER,VALUE_OR_PROGRESS,DATE");
@@ -90,29 +88,12 @@ export async function buildReportCsv(scope: string): Promise<string> {
       );
     }
   }
-  if (scope === "pipeline" || scope === "all") {
-    for (const r of deals) {
-      lines.push(
-        [
-          "Pipeline Deal",
-          r.dealCode,
-          r.title,
-          r.stage,
-          `${r.probabilityPct}%`,
-          formatCurrency(r.dealValueIdr),
-          r.expectedCloseDate ? new Date(r.expectedCloseDate).toISOString().slice(0, 10) : "",
-        ]
-          .map(escapeCsvCell)
-          .join(",")
-      );
-    }
-  }
   return lines.join("\n");
 }
 
 export async function getReportSummary() {
   const data: ReportData = await loadReportData();
-  const { cm, pm, imp, poc, deals, srv, cust, alertLogs } = data;
+  const { cm, pm, imp, poc, srv, cust, alertLogs } = data;
   const cmByStatus = {
     Reported: cm.filter((x) => x.status === "Reported").length,
     Diagnosing: cm.filter((x) => x.status === "Diagnosing").length,
@@ -160,15 +141,6 @@ export async function getReportSummary() {
       ? Math.round((poc.filter((p) => p.outcome === "Success" || p.status === "Approved").length / poc.length) * 100)
       : 0;
 
-  const pipelineByStage = ["Contacted", "Negotiation", "Offer Sent", "Deal Closed"].map((stage) => {
-    const group = deals.filter((d) => d.stage === stage);
-    return {
-      stage,
-      count: group.length,
-      valueIdr: group.reduce((s, d) => s + d.dealValueIdr, 0),
-    };
-  });
-
   const expiringServices = srv.filter((s) => {
     const days = (new Date(s.endDate).getTime() - Date.now()) / 86400_000;
     return days <= 45;
@@ -182,15 +154,12 @@ export async function getReportSummary() {
       pmCompliancePct,
       avgImpProgress,
       pocSuccessPct,
-      totalPipelineIdr: deals.reduce((s, d) => s + d.dealValueIdr, 0),
-      closedPipelineIdr: deals.filter((d) => d.stage === "Deal Closed").reduce((s, d) => s + d.dealValueIdr, 0),
       alertsDispatched: alertLogs.length,
     },
     cmByStatus,
     cmBySeverity,
     cmByCategory,
     slaMetPct,
-    pipelineByStage,
     expiringServices,
     recentAlerts: alertLogs,
   });
@@ -198,18 +167,14 @@ export async function getReportSummary() {
 
 /** Email the executive digest to the given recipients. */
 export async function emailReportDigest(input: z.output<typeof reportEmailSchema>, actor: AuthenticatedUser) {
-  const [cm, pm, deals, srv] = await Promise.all([
+  const [cm, pm, srv] = await Promise.all([
     db.select().from(correctiveMaintenances),
     db.select().from(preventiveMaintenances),
-    db.select().from(pipelineDeals),
     db.select().from(serviceNumbers),
   ]);
 
   const openCm = cm.filter((c) => !isCorrectiveDone(c.status)).length;
   const completedPm = pm.filter((p) => p.status === "Completed").length;
-  const closedDealsIdr = deals
-    .filter((d) => d.stage === "Deal Closed")
-    .reduce((s, d) => s + d.dealValueIdr, 0);
   const mrrIdr = srv.reduce((s, x) => s + x.monthlyFeeIdr, 0);
 
   const reportBody = [
@@ -220,7 +185,6 @@ export async function emailReportDigest(input: z.output<typeof reportEmailSchema
     `1. Corrective Maintenance: ${openCm} open / ${cm.length} total tickets`,
     `2. Preventive Maintenance: ${completedPm} completed / ${pm.length} plans`,
     `3. Active Service Numbers: ${srv.length} contracts (${formatCurrency(mrrIdr)} MRR)`,
-    `4. Closed Pipeline Value: ${formatCurrency(closedDealsIdr)}`,
   ].join("\n");
 
   const dispatch = await sendAlertEmail({

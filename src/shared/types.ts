@@ -53,11 +53,6 @@ export type PocItem = Row<typeof db.pocRecords> &
   AssigneeRef &
   Commentable & { partnerName: string | null; productName: string | null };
 
-export type PipelineItem = Row<typeof db.pipelineDeals> &
-  CustomerRef &
-  AssigneeRef &
-  Commentable & { partnerName: string | null; productName: string | null };
-
 export type ChecklistItem = PreventiveItem["checklist"][number];
 export type MilestoneItem = ImplementationItem["milestones"][number];
 
@@ -148,7 +143,7 @@ export interface LookupsData {
   services: Array<{ id: number; serviceNumber: string; title: string; customerId: number }>;
   users: Array<{ id: number; name: string; email: string; jobTitle: string; avatarColor: string; availability: string; isActive: boolean }>;
   roles: Array<{ id: number; name: string; slug: string }>;
-  badges: { corrective: number; preventive: number; pipeline: number; events: number };
+  badges: { corrective: number; preventive: number; events: number };
 }
 
 export type ActivityItem = Wire<(typeof db.activities)["$inferSelect"]> & { actorName: string | null };

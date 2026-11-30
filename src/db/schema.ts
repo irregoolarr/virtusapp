@@ -256,24 +256,6 @@ export const pocRecords = pgTable("poc_records", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export const pipelineDeals = pgTable("pipeline_deals", {
-  id: serial("id").primaryKey(),
-  dealCode: varchar("deal_code", { length: 40 }).notNull().unique(),
-  title: varchar("title", { length: 180 }).notNull(),
-  description: text("description").notNull(),
-  stage: varchar("stage", { length: 32 }).notNull().default("Contacted"),
-  dealValueIdr: rupiah("deal_value_idr"),
-  probabilityPct: integer("probability_pct").notNull().default(25),
-  expectedCloseDate: timestamp("expected_close_date"),
-  customerId: integer("customer_id").references(() => customers.id, { onDelete: "set null" }),
-  partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
-  productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
-  ownerId: integer("owner_id").references(() => users.id, { onDelete: "set null" }),
-  attachmentCount: integer("attachment_count").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
-
 export const events = pgTable("events", {
   id: serial("id").primaryKey(),
   eventCode: varchar("event_code", { length: 40 }).notNull().unique(),

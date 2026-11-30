@@ -23,7 +23,7 @@ interface RecordModalProps {
   title: string;
   subtitle?: string;
   onClose: () => void;
-  entityType?: "corrective" | "preventive" | "implementation" | "poc" | "pipeline" | "customer";
+  entityType?: "corrective" | "preventive" | "implementation" | "poc" | "customer";
   entityId?: number | null;
   canDelete?: boolean;
   onDelete?: () => Promise<void> | void;

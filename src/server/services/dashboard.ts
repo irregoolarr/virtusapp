@@ -8,7 +8,6 @@ import {
   emailAlertLogs,
   events,
   implementations,
-  pipelineDeals,
   pocRecords,
   preventiveMaintenances,
   products,
@@ -24,7 +23,6 @@ export async function getDashboard() {
     pmRows,
     impRows,
     pocRows,
-    dealRows,
     srvRows,
     custRows,
     partnerRows,
@@ -36,7 +34,6 @@ export async function getDashboard() {
     db.select().from(preventiveMaintenances).orderBy(desc(preventiveMaintenances.createdAt)),
     db.select().from(implementations).orderBy(desc(implementations.createdAt)),
     db.select().from(pocRecords).orderBy(desc(pocRecords.createdAt)),
-    db.select().from(pipelineDeals).orderBy(desc(pipelineDeals.createdAt)),
     db.select().from(serviceNumbers),
     db.select().from(customers),
     db.select().from(businessPartners),
@@ -56,12 +53,6 @@ export async function getDashboard() {
   const activePocs = pocRows.filter((p) => p.status !== "Approved").length;
   const approvedPocs = pocRows.filter((p) => p.status === "Approved").length;
 
-  const closedDealValue = dealRows
-    .filter((d) => d.stage === "Deal Closed")
-    .reduce((sum, d) => sum + d.dealValueIdr, 0);
-  const openPipelineValue = dealRows
-    .filter((d) => d.stage !== "Deal Closed")
-    .reduce((sum, d) => sum + d.dealValueIdr, 0);
 
   const activeServices = srvRows.filter((s) => s.status === "Active").length;
   const expiringServices = srvRows.filter((s) => {
@@ -77,16 +68,6 @@ export async function getDashboard() {
   const healthRatePct =
     totalOpsAll > 0 ? Math.round(((totalOpsAll - openCorrective) / totalOpsAll) * 100) : 92;
 
-  // Pipeline value by stage (fixed stage order)
-  const PIPELINE_STAGES = ["Contacted", "Negotiation", "Offer Sent", "Deal Closed"];
-  const pipelineByStage = PIPELINE_STAGES.map((stage) => {
-    const rows = dealRows.filter((d) => d.stage === stage);
-    return {
-      stage,
-      count: rows.length,
-      value: rows.reduce((sum, d) => sum + d.dealValueIdr, 0),
-    };
-  });
 
   // Corrective incidents per customer (top 6 by volume)
   const customerName = new Map(custRows.map((c) => [c.id, c.name]));
@@ -145,8 +126,6 @@ export async function getDashboard() {
       activeImplementations,
       activePocs,
       approvedPocs,
-      closedDealValue,
-      openPipelineValue,
       activeServices,
       expiringServices,
       monthlyRecurringIdr,
@@ -157,7 +136,6 @@ export async function getDashboard() {
       healthRatePct,
       totalOpenTasks: openCorrective + activePm + activeImplementations,
     },
-    pipelineByStage,
     incidentsByCustomer,
     upcomingWorkload,
     recentCorrective: cmRows.slice(0, 4),

@@ -16,15 +16,12 @@ interface ReportData {
     pmCompliancePct: number;
     avgImpProgress: number;
     pocSuccessPct: number;
-    totalPipelineIdr: number;
-    closedPipelineIdr: number;
     alertsDispatched: number;
   };
   cmByStatus: Record<string, number>;
   cmBySeverity: Record<string, number>;
   cmByCategory: Array<{ category: string; total: number; open: number }>;
   slaMetPct: number | null;
-  pipelineByStage: Array<{ stage: string; count: number; valueIdr: number }>;
   expiringServices: Array<{
     id: number;
     serviceNumber: string;
@@ -157,7 +154,7 @@ export default function ReportsPage() {
         )}
 
         {/* Metrics Breakdown Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Corrective Breakdown */}
           <div className="rounded-sm border border-[#D9DEE3] bg-white p-5">
             <h3 className="text-[15px] font-semibold text-[#2B3036] mb-3">
@@ -217,40 +214,6 @@ export default function ReportsPage() {
                 </tbody>
               </table>
             )}
-          </div>
-
-          {/* Pipeline Breakdown */}
-          <div className="rounded-sm border border-[#D9DEE3] bg-white p-5">
-            <h3 className="text-[15px] font-semibold text-[#2B3036] mb-3">
-              Pipeline Revenue Forecast
-            </h3>
-            <div className="space-y-3">
-              {(report?.pipelineByStage ?? []).map((row) => (
-                <div key={row.stage} className="space-y-1">
-                  <div className="flex items-center justify-between text-[12.5px]">
-                    <span className="text-[#4B5563]">
-                      {row.stage} ({row.count})
-                    </span>
-                    <span className="font-semibold tabular-nums text-[#2B3036]">
-                      {formatCurrency(row.valueIdr)}
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[#E9ECEF] overflow-hidden">
-                    <div
-                      className="h-full bg-[#1668AC] rounded-full"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          s?.totalPipelineIdr
-                            ? Math.round((row.valueIdr / s.totalPipelineIdr) * 100)
-                            : 0
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
 
           {/* POC & Delivery KPIs */}

@@ -12,7 +12,6 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 - **Customer & Business Partner Info**: Enterprise customer accounts, primary/escalation contacts, vendor/principal/integrator partners, and account managers.
 - **Service Number List**: Unique contract/circuit registry (`SRV-*`), SLA tiers, monthly recurring fees, expiry alerts, and one-click reminder scheduling.
 - **Product & Solution Catalog**: Managed service SKUs, target SLAs, vendor mapping, pricing models, and active deployment counts.
-- **Pipeline Info**: Deal tracking (`Contacted` -> `Negotiation` -> `Offer Sent` -> `Deal Closed`) with deal values and win probabilities.
 - **Event Management & Reporting**: Scheduled reminders (one-time or recurring `Daily`/`Weekly`/`Monthly`) with a background PostgreSQL worker (`src/instrumentation.ts`), live SMTP email alerting (`nodemailer`) + Sandbox Outbox audit log, CSV exports, and email digest dispatch.
 - **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) and live interactive Role-Based Access Control permission matrix.
 
@@ -295,7 +294,7 @@ src/
 
 ## Currency
 
-All amounts (deal value, monthly fee, unit price, MRR) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
+All amounts (monthly fee, unit price, MRR) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
 The dashboard shows a USD/IDR reference line from **Bank Indonesia — Kurs Transaksi BI** (`wskursbi.asmx`, middle of buy/sell),
 cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot be reached. USD is information only.
 
@@ -323,7 +322,7 @@ cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot
 ## Implementations & POC workflow
 
 - **Implementations:** project type, phases Kickoff → Configuration → UAT / Staging, milestones (ticking them moves progress), and a **Blocker** field — saving a blocker emails the lead and managers. **Go-Live** finishes the project: handover notes required, progress 100%, milestones closed, optional customer email. Target go-live countdown with a reminder to the lead 7 days before and a one-time alert to lead + managers when it slips.
-- **POC:** success criteria, score, review date countdown (reminder 3 days before, alert when the review passes undecided). **Decide** records the outcome: **Success** (→ Approved, optional pipeline deal in Negotiation with the deal value in IDR), **Extend** (new review date, alerts re-armed) or **Drop**; optional customer email.
+- **POC:** success criteria, score, review date countdown (reminder 3 days before, alert when the review passes undecided). **Decide** records the outcome: **Success** (→ Approved), **Extend** (new review date, alerts re-armed) or **Drop**; optional customer email.
 - Both: attachments with preview, Activity History, centered window. Finished records (live / decided) are not reopened.
 
 ## Attachments & Google Drive

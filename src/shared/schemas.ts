@@ -17,7 +17,6 @@ import {
   PARTNER_STATUSES,
   PARTNER_TIERS,
   PARTNER_TYPES,
-  PIPELINE_STAGES,
   PM_CATEGORY_NAMES,
   PM_FREQUENCIES,
   POC_DECISIONS,
@@ -102,19 +101,6 @@ export const pocCreateSchema = z.object({
   partnerId: z.number().int().positive().optional().nullable(),
   productId: z.number().int().positive().optional().nullable(),
   leadUserId: z.number().int().positive().optional().nullable(),
-});
-
-export const pipelineCreateSchema = z.object({
-  title: z.string().min(2).max(180),
-  description: z.string().min(2),
-  stage: z.enum(PIPELINE_STAGES).default("Contacted"),
-  dealValueIdr: z.number().int().min(0).default(0),
-  probabilityPct: z.number().int().min(0).max(100).default(30),
-  expectedCloseDate: z.string().optional().nullable(),
-  customerId: z.number().int().positive().optional().nullable(),
-  partnerId: z.number().int().positive().optional().nullable(),
-  productId: z.number().int().positive().optional().nullable(),
-  ownerId: z.number().int().positive().optional().nullable(),
 });
 
 export const customerCreateSchema = z.object({
@@ -291,8 +277,6 @@ export const pocDecideSchema = z
     decisionNotes: z.string().trim().min(5, "Explain the decision (at least 5 characters)").max(5000),
     newReviewDate: z.string().optional().nullable(),
     notifyCustomer: z.boolean().default(false),
-    createDeal: z.boolean().default(false),
-    dealValueIdr: z.number().int().min(0).default(0),
   })
   .refine((d) => d.outcome !== "Extended" || Boolean(d.newReviewDate), {
     message: "A new review date is required to extend the POC",
@@ -314,7 +298,6 @@ export type CorrectiveInput = z.input<typeof correctiveCreateSchema>;
 export type PreventiveInput = z.input<typeof preventiveCreateSchema>;
 export type ImplementationInput = z.input<typeof implementationCreateSchema>;
 export type PocInput = z.input<typeof pocCreateSchema>;
-export type PipelineInput = z.input<typeof pipelineCreateSchema>;
 export type CustomerInput = z.input<typeof customerCreateSchema>;
 export type PartnerInput = z.input<typeof partnerCreateSchema>;
 export type ServiceInput = z.input<typeof serviceCreateSchema>;

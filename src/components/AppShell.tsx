@@ -20,7 +20,6 @@ import {
   Package,
   Settings,
   Trash2,
-  TrendingUp,
   UserCircle,
   UserCog,
   Users,
@@ -103,19 +102,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         { label: "Dashboard", href: "/", icon: LayoutDashboard, permission: "dashboard:read" },
         { label: "Corrective", href: "/corrective", icon: Wrench, badge: lookups?.badges.corrective, permission: "maintenance:read" },
         { label: "Preventive", href: "/preventive", icon: CalendarCheck2, badge: lookups?.badges.preventive, permission: "maintenance:read" },
-        { label: "Events & Alerts", href: "/events", icon: BellRing, badge: lookups?.badges.events, permission: "events:read" },
-        { label: "Reports", href: "/reports", icon: BarChart3, permission: "reports:read" },
-      ],
-    },
-    {
-      title: "Operations & CRM",
-      items: [
-        { label: "Pipeline", href: "/pipeline", icon: TrendingUp, badge: lookups?.badges.pipeline, permission: "pipeline:read" },
         { label: "Implementations", href: "/implementations", icon: Layers, permission: "delivery:read" },
         { label: "POC Status", href: "/poc", icon: Compass, permission: "delivery:read" },
         { label: "Customers & Partners", href: "/customers", icon: Building2, permission: "customers:read" },
         { label: "Service Numbers", href: "/services", icon: Hash, permission: "services:read" },
         { label: "Products & Solutions", href: "/products", icon: Package, permission: "products:read" },
+        { label: "Events & Alerts", href: "/events", icon: BellRing, badge: lookups?.badges.events, permission: "events:read" },
+        { label: "Reports", href: "/reports", icon: BarChart3, permission: "reports:read" },
       ],
     },
     {
@@ -130,7 +123,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           anyPermission: [
             "maintenance:delete",
             "delivery:delete",
-            "pipeline:delete",
             "customers:delete",
             "services:delete",
             "products:delete",

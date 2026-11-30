@@ -107,8 +107,6 @@ export default function PocPage() {
     notes: "",
     newReviewDate: "",
     notifyCustomer: false,
-    createDeal: true,
-    dealValue: 0,
   });
   const [actionSaving, setActionSaving] = useState(false);
 
@@ -244,8 +242,6 @@ export default function PocPage() {
       notes: r.decisionNotes ?? "",
       newReviewDate: nextReview.toISOString().slice(0, 10),
       notifyCustomer: Boolean(r.customerEmail),
-      createDeal: true,
-      dealValue: 0,
     });
     setDeciding(r);
   };
@@ -264,8 +260,6 @@ export default function PocPage() {
           decisionNotes: decision.notes,
           newReviewDate: decision.outcome === "Extended" ? decision.newReviewDate : null,
           notifyCustomer: decision.notifyCustomer && Boolean(deciding.customerEmail),
-          createDeal: decision.outcome === "Success" && decision.createDeal,
-          dealValueIdr: Number(decision.dealValue) || 0,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -275,7 +269,7 @@ export default function PocPage() {
       }
       notify(
         decision.outcome === "Success"
-          ? `${deciding.pocCode} approved${data.deal ? ` · pipeline deal ${data.deal.dealCode} created` : ""}`
+          ? `${deciding.pocCode} approved`
           : decision.outcome === "Extended"
             ? `${deciding.pocCode} extended`
             : `${deciding.pocCode} dropped`
@@ -567,31 +561,6 @@ export default function PocPage() {
               className={inputClass}
             />
           </FieldLabel>
-          {decision.outcome === "Success" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <label className="flex items-start gap-2 text-[13px] text-[#2B3036]">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={decision.createDeal}
-                  onChange={(e) => setDecision({ ...decision, createDeal: e.target.checked })}
-                />
-                <span>Create a pipeline deal (Negotiation, 60%)</span>
-              </label>
-              {decision.createDeal && (
-                <FieldLabel label="Deal value (IDR)">
-                  <input
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={decision.dealValue}
-                    onChange={(e) => setDecision({ ...decision, dealValue: Number(e.target.value) })}
-                    className={inputClass}
-                  />
-                </FieldLabel>
-              )}
-            </div>
-          )}
           <label className={`flex items-start gap-2 text-[13px] ${deciding?.customerEmail ? "text-[#2B3036]" : "text-[#8A94A0]"}`}>
             <input
               type="checkbox"

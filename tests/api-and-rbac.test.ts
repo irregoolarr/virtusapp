@@ -49,7 +49,6 @@ test("All UI routes return HTTP 200", async () => {
     "/preventive",
     "/implementations",
     "/poc",
-    "/pipeline",
     "/customers",
     "/services",
     "/products",
@@ -70,6 +69,9 @@ test("Health & authentication boundary checks", async () => {
   assert.equal(health.status, 200);
   assert.equal((health.json as { ok: boolean; database: string }).ok, true);
   assert.equal((health.json as { ok: boolean; database: string }).database, "postgresql");
+  // Pipeline was removed: neither its page nor its API exists any more
+  assert.equal((await fetch(`${BASE_URL}/pipeline`)).status, 404);
+  assert.equal((await fetch(`${BASE_URL}/api/pipeline`)).status, 404);
 
   for (const endpoint of [
     "/api/dashboard",
@@ -77,7 +79,6 @@ test("Health & authentication boundary checks", async () => {
     "/api/maintenance/preventive",
     "/api/implementations",
     "/api/poc",
-    "/api/pipeline",
     "/api/customers",
     "/api/partners",
     "/api/services",
@@ -272,7 +273,7 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   assert.equal(srvRes.status, 201);
   const serviceId = (srvRes.json as { item: { id: number } }).item.id;
 
-  // 3. Preventive, Implementation, POC & Pipeline CRUD + Comment
+  // 3. Preventive, Implementation, POC CRUD + Comment
   const pmRes = await api(
     "/api/maintenance/preventive",
     {
@@ -327,30 +328,13 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   assert.equal(pocRes.status, 201);
   const pocId = (pocRes.json as { item: { id: number } }).item.id;
 
-  const dealRes = await api(
-    "/api/pipeline",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        title: "Test Pipeline Deal",
-        description: "Managed expansion",
-        stage: "Contacted",
-        dealValueIdr: 5000,
-        customerId,
-      }),
-    },
-    adminCookie
-  );
-  assert.equal(dealRes.status, 201);
-  const dealId = (dealRes.json as { item: { id: number } }).item.id;
-
   const commentRes = await api(
     "/api/comments",
     {
       method: "POST",
       body: JSON.stringify({
-        entityType: "pipeline",
-        entityId: dealId,
+        entityType: "poc",
+        entityId: pocId,
         body: "Automated integration test comment",
       }),
     },
@@ -432,7 +416,6 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   // Cleanup all test records
   await api(`/api/events/${eventId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/roles/${roleId}`, { method: "DELETE" }, adminCookie);
-  await api(`/api/pipeline/${dealId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/poc/${pocId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/implementations/${impId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/maintenance/preventive/${pmId}`, { method: "DELETE" }, adminCookie);
@@ -751,7 +734,7 @@ test("Implementations: blocker alert, reminder & late alert, Go-Live with handov
   for (const id of [lateId, soonId]) assert.equal((await api(`/api/implementations/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
 });
 
-test("POC: decision guard, review alerts, extend, approve → pipeline deal", async () => {
+test("POC: decision guard, review alerts, extend, approve", async () => {
   const adminCookie = await loginAs(ADMIN_EMAIL);
   const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) }, adminCookie);
   const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -776,18 +759,16 @@ test("POC: decision guard, review alerts, extend, approve → pipeline deal", as
   assert.equal(extItem.extendedCount, 1);
   assert.equal(extItem.overdueNotifiedAt, null);
 
-  const ok = await post(`/api/poc/${id}/decide`, { outcome: "Success", evaluationScore: 96, decisionNotes: "All criteria met", createDeal: true, dealValueIdr: 250_000_000 });
+  const ok = await post(`/api/poc/${id}/decide`, { outcome: "Success", evaluationScore: 96, decisionNotes: "All criteria met" });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
-  const { item, deal } = ok.json as { item: { status: string; outcome: string }; deal: { id: number; dealCode: string } };
+  const { item } = ok.json as { item: { status: string; outcome: string } };
   assert.equal(item.status, "Approved");
   assert.equal(item.outcome, "Success");
-  assert.ok(deal?.dealCode.startsWith("PIP-"));
   assert.equal((await post(`/api/poc/${id}/decide`, { outcome: "Dropped", evaluationScore: 0, decisionNotes: "too late" })).status, 400);
 
   const history = await api(`/api/activities?entityType=poc&entityId=${id}`, {}, adminCookie);
   const cats = (history.json as { items: Array<{ category: string }> }).items.map((a) => a.category);
-  for (const c of ["POC Created", "Overdue", "Decision: Extended", "Decision: Success", "Pipeline Deal"]) assert.ok(cats.includes(c), `missing ${c}: ${cats.join(", ")}`);
+  for (const c of ["POC Created", "Overdue", "Decision: Extended", "Decision: Success"]) assert.ok(cats.includes(c), `missing ${c}: ${cats.join(", ")}`);
 
-  assert.equal((await api(`/api/pipeline/${deal.id}`, { method: "DELETE" }, adminCookie)).status, 200);
   assert.equal((await api(`/api/poc/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
 });
