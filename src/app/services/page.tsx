@@ -6,53 +6,94 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { DataGrid, GridPage, GridSelect, type GridColumn } from "@/components/grid/DataGrid";
 import { DetailList } from "@/components/grid/DetailPane";
-import { Mono, Pill, SegmentProgress, severityTone, stageRatio } from "@/components/grid/cells";
+import { Mono, Pill } from "@/components/grid/cells";
 import { RecordModal } from "@/components/RecordModal";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
-import { cn, formatCurrency, formatShortDate } from "@/lib/utils";
-import type { ServiceItem } from "@/shared/types";
+import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { SERVICE_STATUSES, SLA_TIERS, type ServiceType } from "@/shared/constants";
+import { choiceFromTypes, serviceStatus, serviceTypeSummary, typeChoiceProblem, typesFromChoice } from "@/shared/serviceRules";
+import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
 import { useOpenFromLink } from "@/components/useOpenFromLink";
 
 type ServiceRow = ServiceItem;
+
+const DAY = 86_400_000;
+const toDateInput = (v: string | Date) => new Date(v).toISOString().slice(0, 10);
+
+const emptyForm = {
+  serviceNumber: "",
+  pid: "",
+  title: "",
+  // Service Type: Installation, and/or Maintenance with Preventive and/or Corrective under it.
+  installation: false,
+  maintenance: false,
+  preventive: false,
+  corrective: false,
+  slaTier: "24x7 Platinum",
+  priceIdr: 0,
+  startDate: "",
+  endDate: "",
+  customerId: "",
+  partnerId: "",
+  productId: "",
+  picUserId: "",
+  notes: "",
+};
+type Form = typeof emptyForm;
+
+const STATUS_TONE = { Active: "normal", "Expiring Soon": "high", Expired: "critical" } as const;
+
+/** Installation is blue; the two maintenance kinds are grey (they sit under "Maintenance"). */
+function TypeChips({ types }: { types: ServiceType[] }) {
+  if (types.length === 0) return <span className="text-[#8A94A0]">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      {types.map((t) => (
+        <span
+          key={t}
+          className={cn(
+            "inline-flex h-5 items-center rounded-sm px-1.5 text-[11.5px] font-medium",
+            t === "Installation" ? "bg-[#DCEBFA] text-[#14507F]" : "bg-[#E4E8ED] text-[#3F4A56]"
+          )}
+        >
+          {t}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const checkboxClass = "h-4 w-4 shrink-0 accent-[#1668AC]";
 
 export default function ServicesPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
   const router = useRouter();
   const [items, setItems] = useState<ServiceRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [showFilters, setShowFilters] = useState(false);
+  const [typeFilter, setTypeFilter] = useState("ALL");
   const [onlyMine, setOnlyMine] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ServiceRow | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const [form, setForm] = useState({
-    serviceNumber: "",
-    title: "",
-    category: "Managed Network",
-    slaTier: "24x7 Platinum",
-    status: "Active",
-    monthlyFeeIdr: 0,
-    startDate: "",
-    endDate: "",
-    customerId: "",
-    partnerId: "",
-    productId: "",
-    picUserId: "",
-    siteLocation: "",
-    notes: "",
-  });
+  const [form, setForm] = useState<Form>(emptyForm);
 
   const loadItems = useCallback(async () => {
-    const res = await fetch("/api/services", { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      setItems(data.items ?? []);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/services", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setItems(data.items ?? []);
+      }
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -60,44 +101,39 @@ export default function ServicesPage() {
     if (user) void loadItems();
   }, [user, loadItems]);
 
+  // Status follows the End Date, so keep it current while the page stays open.
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const statusOf = useCallback((r: ServiceRow) => serviceStatus(r.endDate, now), [now]);
+  const daysLeft = useCallback((end: string) => Math.ceil((new Date(end).getTime() - now) / DAY), [now]);
+
   const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
     return items.filter((s) => {
       if (onlyMine && user && s.picUserId !== user.id) return false;
-      if (statusFilter !== "ALL" && s.status !== statusFilter) return false;
-      const q = search.toLowerCase().trim();
+      if (statusFilter !== "ALL" && statusOf(s) !== statusFilter) return false;
+      if (typeFilter !== "ALL" && !s.serviceTypes.includes(typeFilter as ServiceType)) return false;
       if (!q) return true;
-      return `${s.serviceNumber} ${s.title} ${s.customerName ?? ""} ${s.slaTier}`
+      return [s.serviceNumber, s.pid, s.title, s.customerName, s.partnerName, s.productName, s.picName, s.slaTier, serviceTypeSummary(s.serviceTypes)]
+        .join(" ")
         .toLowerCase()
         .includes(q);
     });
-  }, [items, onlyMine, user, statusFilter, search]);
-
-  const activeCount = items.filter((s) => s.status === "Active").length;
-  const expiringCount = items.filter((s) => {
-    const days = (new Date(s.endDate).getTime() - Date.now()) / 86400_000;
-    return days <= 30 && days >= 0;
-  }).length;
-  const totalMrr = items
-    .filter((s) => s.status !== "Expired" && s.status !== "Suspended")
-    .reduce((sum, s) => sum + s.monthlyFeeIdr, 0);
+  }, [items, onlyMine, user, statusFilter, typeFilter, search, statusOf]);
 
   const openCreate = () => {
     setEditing(null);
     setForm({
+      ...emptyForm,
       serviceNumber: `SRV-${new Date().getFullYear()}-${1000 + items.length + 1}`,
-      title: "",
-      category: "Managed Network",
-      slaTier: "24x7 Platinum",
-      status: "Active",
-      monthlyFeeIdr: 0,
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
+      startDate: toDateInput(new Date()),
+      endDate: toDateInput(new Date(Date.now() + 365 * DAY)),
       customerId: lookups?.customers[0]?.id ? String(lookups.customers[0].id) : "",
-      partnerId: "",
       productId: lookups?.products[0]?.id ? String(lookups.products[0].id) : "",
       picUserId: user ? String(user.id) : "",
-      siteLocation: "",
-      notes: "",
     });
     setModalOpen(true);
   };
@@ -106,18 +142,17 @@ export default function ServicesPage() {
     setEditing(row);
     setForm({
       serviceNumber: row.serviceNumber,
+      pid: row.pid ?? "",
       title: row.title,
-      category: row.category,
+      ...choiceFromTypes(row.serviceTypes),
       slaTier: row.slaTier,
-      status: row.status,
-      monthlyFeeIdr: row.monthlyFeeIdr,
-      startDate: new Date(row.startDate).toISOString().slice(0, 10),
-      endDate: new Date(row.endDate).toISOString().slice(0, 10),
+      priceIdr: row.priceIdr,
+      startDate: toDateInput(row.startDate),
+      endDate: toDateInput(row.endDate),
       customerId: String(row.customerId),
       partnerId: row.partnerId ? String(row.partnerId) : "",
       productId: row.productId ? String(row.productId) : "",
       picUserId: row.picUserId ? String(row.picUserId) : "",
-      siteLocation: row.siteLocation ?? "",
       notes: row.notes ?? "",
     });
     setModalOpen(true);
@@ -126,29 +161,50 @@ export default function ServicesPage() {
   // Deep link from the notification bell: <page>?open=<id> opens that record.
   useOpenFromLink(items, openEdit);
 
+  const problem = typeChoiceProblem(form);
+  /** What the status will be once saved: it only depends on the End Date. */
+  const formStatus = form.endDate ? serviceStatus(form.endDate, now) : "Active";
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (problem) {
+      notify(problem, "error");
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
-        ...form,
-        monthlyFeeIdr: Number(form.monthlyFeeIdr),
+        serviceNumber: form.serviceNumber,
+        pid: form.pid.trim() || null,
+        title: form.title,
+        serviceTypes: typesFromChoice(form),
+        slaTier: form.slaTier,
+        priceIdr: Number(form.priceIdr) || 0,
+        startDate: form.startDate,
+        endDate: form.endDate,
         customerId: Number(form.customerId),
         partnerId: form.partnerId ? Number(form.partnerId) : null,
         productId: form.productId ? Number(form.productId) : null,
         picUserId: form.picUserId ? Number(form.picUserId) : null,
+        notes: form.notes || null,
       };
       const res = await fetch(editing ? `/api/services/${editing.id}` : "/api/services", {
         method: editing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const data: Partial<ServiceSaveResponse> & { error?: string } = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json();
-        notify(err.error || "Failed to save service number", "error");
+        notify(data.error || "Failed to save service number", "error");
         return;
       }
-      notify(editing ? "Service number updated" : "Service number registered");
+      const assigned = data.assigned ?? [];
+      notify(
+        `${editing ? "Service number updated." : "Service number registered."}${
+          assigned.length ? ` Added to ${assigned.map((a) => `${a.menu} (${a.code})`).join(" and ")}.` : ""
+        }`
+      );
+      if (data.notes?.length) notify(data.notes.join(" "), "error");
       setModalOpen(false);
       await Promise.all([loadItems(), refreshLookups()]);
     } finally {
@@ -166,8 +222,6 @@ export default function ServicesPage() {
     }
   };
 
-  const daysLeft = (end: string) => Math.ceil((new Date(end).getTime() - Date.now()) / 86_400_000);
-
   const deleteRow = async (row: ServiceRow | null) => {
     if (!row || !window.confirm(`Delete ${row.serviceNumber}?`)) return;
     const res = await fetch(`/api/services/${row.id}`, { method: "DELETE" });
@@ -181,38 +235,48 @@ export default function ServicesPage() {
 
   const columns: GridColumn<ServiceRow>[] = [
     { key: "serviceNumber", header: "Service Number", width: 140, render: (r) => <Mono>{r.serviceNumber}</Mono> },
-    { key: "title", header: "Summary", width: 240, wrap: true },
-    { key: "category", header: "Category", width: 140 },
+    { key: "pid", header: "PID", width: 110 },
     { key: "customerName", header: "Customer", width: 170 },
-    { key: "siteLocation", header: "Location", width: 150 },
-    { key: "slaTier", header: "SLA Tier", width: 100 },
+    { key: "partnerName", header: "Partner", width: 150 },
+    { key: "title", header: "Service Name", width: 240, wrap: true },
+    {
+      key: "serviceTypes",
+      header: "Service Type",
+      width: 240,
+      value: (r) => serviceTypeSummary(r.serviceTypes),
+      render: (r) => <TypeChips types={r.serviceTypes} />,
+    },
     {
       key: "status",
       header: "Status",
       width: 130,
-      render: (r) => (
-        <Pill tone={r.status === "Active" ? "normal" : r.status === "Expiring Soon" ? "high" : r.status === "Expired" || r.status === "Suspended" ? "critical" : "low"}>
-          {r.status}
-        </Pill>
-      ),
+      value: (r) => statusOf(r),
+      render: (r) => <Pill tone={STATUS_TONE[statusOf(r)]}>{statusOf(r)}</Pill>,
     },
-    { key: "monthlyFeeIdr", header: "Monthly Fee", width: 120, align: "right", render: (r) => formatCurrency(r.monthlyFeeIdr) },
+    { key: "priceIdr", header: "Price Service", width: 140, align: "right", render: (r) => formatCurrency(r.priceIdr) },
+    { key: "startDate", header: "Start Date", width: 120, value: (r) => toDateInput(r.startDate), render: (r) => formatDate(r.startDate) },
     {
       key: "endDate",
-      header: "Contract End",
+      header: "End Date",
       width: 130,
+      value: (r) => toDateInput(r.endDate),
       render: (r) => {
         const d = daysLeft(r.endDate);
+        const soon = d >= 0 && d <= 30;
         return (
-          <span className={cn("inline-flex items-center gap-1.5", d >= 0 && d <= 30 && "text-[#B45309] font-medium")}>
-            {formatShortDate(r.endDate)}
-            {d >= 0 && d <= 30 && <AlertTriangle className="w-3.5 h-3.5" />}
+          <span className={cn("inline-flex items-center gap-1.5", soon && "text-[#B45309] font-medium")}>
+            {formatDate(r.endDate)}
+            {soon && <AlertTriangle className="w-3.5 h-3.5" />}
           </span>
         );
       },
     },
-    { key: "picName", header: "Owner", width: 150 },
+    { key: "productName", header: "Product & Solution", width: 170 },
+    { key: "slaTier", header: "SLA Tier", width: 120 },
+    { key: "picName", header: "Assigned PIC", width: 150 },
   ];
+
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   return (
     <AppShell>
@@ -225,7 +289,8 @@ export default function ServicesPage() {
           exportName="service-numbers"
           search={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search SRV number, customer, SLA..."
+          searchPlaceholder="Search number, PID, customer, partner, name..."
+          loading={loading}
           onRefresh={() => void loadItems()}
           onOpen={(r) => openEdit(r)}
           actions={[
@@ -235,29 +300,44 @@ export default function ServicesPage() {
             { label: "My Items", active: onlyMine, onClick: () => setOnlyMine((m) => !m) },
           ]}
           filters={
-            <GridSelect
-              label="Status"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={["ALL", "Active", "Provisioning", "Expiring Soon", "Suspended", "Expired"].map((s) => ({
-                value: s,
-                label: s === "ALL" ? "All statuses" : s,
-              }))}
-            />
+            <>
+              <GridSelect
+                label="Service type"
+                value={typeFilter}
+                onChange={setTypeFilter}
+                options={[
+                  { value: "ALL", label: "All types" },
+                  { value: "Installation", label: "Installation" },
+                  { value: "Preventive", label: "Maintenance · Preventive" },
+                  { value: "Corrective", label: "Maintenance · Corrective" },
+                ]}
+              />
+              <GridSelect
+                label="Status"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={["ALL", ...SERVICE_STATUSES].map((s) => ({ value: s, label: s === "ALL" ? "All statuses" : s }))}
+              />
+            </>
           }
-          detail={(r) => (
-            <DetailList
-              items={[
-                ["Customer", r.customerName],
-                ["Site Location", r.siteLocation],
-                ["Product", r.productName],
-                ["Partner", r.partnerName],
-                ["Contract", `${formatShortDate(r.startDate)} – ${formatShortDate(r.endDate)}`],
-                ["Days Remaining", String(daysLeft(r.endDate))],
-                ["Notes", r.notes],
-              ]}
-            />
-          )}
+          detail={(r) => {
+            const d = daysLeft(r.endDate);
+            return (
+              <DetailList
+                items={[
+                  ["Customer", r.customerName],
+                  ["Partner", r.partnerName],
+                  ["PID", r.pid],
+                  ["Service Type", serviceTypeSummary(r.serviceTypes)],
+                  ["Product & Solution", r.productName],
+                  ["SLA Tier", r.slaTier],
+                  ["Contract", `${formatDate(r.startDate)} – ${formatDate(r.endDate)}`],
+                  ["Days Remaining", d > 0 ? String(d) : "Expired"],
+                  ["Notes", r.notes],
+                ]}
+              />
+            );
+          }}
         />
       </GridPage>
 
@@ -270,134 +350,189 @@ export default function ServicesPage() {
         onDelete={handleDelete}
       >
         <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FieldLabel label="Service Number" required>
               <input
                 type="text"
                 required
                 value={form.serviceNumber}
-                onChange={(e) => setForm({ ...form, serviceNumber: e.target.value })}
+                onChange={(e) => set("serviceNumber", e.target.value)}
                 className={inputClass}
               />
             </FieldLabel>
-            <FieldLabel label="Customer" required>
-              <select
-                required
-                value={form.customerId}
-                onChange={(e) => setForm({ ...form, customerId: e.target.value })}
+            <FieldLabel label="PID">
+              <input
+                type="text"
+                maxLength={64}
+                value={form.pid}
+                onChange={(e) => set("pid", e.target.value)}
+                placeholder="Project ID"
                 className={inputClass}
-              >
+              />
+            </FieldLabel>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FieldLabel label="Customer" required>
+              <select required value={form.customerId} onChange={(e) => set("customerId", e.target.value)} className={inputClass}>
                 <option value="">— Select —</option>
                 {(lookups?.customers ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </FieldLabel>
+            <FieldLabel label="Partner">
+              <select value={form.partnerId} onChange={(e) => set("partnerId", e.target.value)} className={inputClass}>
+                <option value="">— None —</option>
+                {(lookups?.partners ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
                 ))}
               </select>
             </FieldLabel>
           </div>
-          <FieldLabel label="Service Name / Circuit Description" required>
-            <input
-              type="text"
-              required
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className={inputClass}
-            />
+
+          <FieldLabel label="Service Name" required>
+            <input type="text" required value={form.title} onChange={(e) => set("title", e.target.value)} className={inputClass} />
           </FieldLabel>
-          <div className="grid grid-cols-3 gap-3">
-            <FieldLabel label="Category">
+
+          <fieldset className="space-y-1.5">
+            <legend className="text-[12px] font-medium text-[#4B5563]">
+              Service Type<span className="text-rose-500 ml-0.5">*</span>
+            </legend>
+            <div className="rounded-sm border border-[#C9D0D7] px-3.5 py-3 space-y-2.5">
+              <label className="flex items-center gap-2.5 text-[13px] text-[#2B3036]">
+                <input
+                  type="checkbox"
+                  className={checkboxClass}
+                  checked={form.installation}
+                  onChange={(e) => set("installation", e.target.checked)}
+                />
+                <span className="font-medium">Installation</span>
+                <span className="text-[12px] text-[#6B7280]">added to the Implementation menu</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-[13px] text-[#2B3036]">
+                <input
+                  type="checkbox"
+                  className={checkboxClass}
+                  checked={form.maintenance}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    // Unticking Maintenance clears its two kinds so nothing hidden is saved.
+                    setForm((f) => ({ ...f, maintenance: checked, ...(checked ? {} : { preventive: false, corrective: false }) }));
+                  }}
+                />
+                <span className="font-medium">Maintenance</span>
+                <span className="text-[12px] text-[#6B7280]">choose Preventive, Corrective, or both</span>
+              </label>
+              {form.maintenance && (
+                <div className="ml-[7px] space-y-2.5 border-l-2 border-[#E4E8ED] pl-5">
+                  <label className="flex items-center gap-2.5 text-[13px] text-[#2B3036]">
+                    <input
+                      type="checkbox"
+                      className={checkboxClass}
+                      checked={form.preventive}
+                      onChange={(e) => set("preventive", e.target.checked)}
+                    />
+                    <span className="font-medium">Preventive</span>
+                    <span className="text-[12px] text-[#6B7280]">added to the Preventive menu</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 text-[13px] text-[#2B3036]">
+                    <input
+                      type="checkbox"
+                      className={checkboxClass}
+                      checked={form.corrective}
+                      onChange={(e) => set("corrective", e.target.checked)}
+                    />
+                    <span className="font-medium">Corrective</span>
+                    <span className="text-[12px] text-[#6B7280]">available in the Corrective menu</span>
+                  </label>
+                </div>
+              )}
+            </div>
+            {problem ? (
+              // Plain guidance until a choice is started; amber when Maintenance is ticked with nothing under it.
+              <p className={cn("text-[12px]", form.installation || form.maintenance ? "text-[#B45309]" : "text-[#6B7280]")}>{problem}</p>
+            ) : (
+              editing && (
+                <p className="text-[12px] text-[#6B7280]">
+                  Types you tick now are added to their menu when you save. Unticking a type does not delete records already created.
+                </p>
+              )
+            )}
+          </fieldset>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5">
+              <span className="text-[12px] font-medium text-[#4B5563]">Status</span>
+              <div className="flex min-h-[36px] items-center">
+                <Pill tone={STATUS_TONE[formStatus]}>{formStatus}</Pill>
+              </div>
+            </div>
+            <FieldLabel label="Price Service (IDR)">
               <input
-                type="text"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                type="number"
+                min={0}
+                value={form.priceIdr}
+                onChange={(e) => set("priceIdr", Number(e.target.value))}
                 className={inputClass}
               />
             </FieldLabel>
             <FieldLabel label="SLA Tier">
-              <select
-                value={form.slaTier}
-                onChange={(e) => setForm({ ...form, slaTier: e.target.value })}
-                className={inputClass}
-              >
-                <option value="24x7 Platinum">24x7 Platinum</option>
-                <option value="8x5 Gold">8x5 Gold</option>
-                <option value="Standard">Standard</option>
-              </select>
-            </FieldLabel>
-            <FieldLabel label="Status">
-              <select
-                value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value })}
-                className={inputClass}
-              >
-                <option value="Active">Active</option>
-                <option value="Provisioning">Provisioning</option>
-                <option value="Expiring Soon">Expiring Soon</option>
-                <option value="Suspended">Suspended</option>
-                <option value="Expired">Expired</option>
+              <select value={form.slaTier} onChange={(e) => set("slaTier", e.target.value)} className={inputClass}>
+                {SLA_TIERS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
               </select>
             </FieldLabel>
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <FieldLabel label="Monthly Fee (IDR)">
-              <input
-                type="number"
-                min={0}
-                value={form.monthlyFeeIdr}
-                onChange={(e) => setForm({ ...form, monthlyFeeIdr: Number(e.target.value) })}
-                className={inputClass}
-              />
+          <p className="-mt-2 text-[12px] text-[#6B7280]">
+            Status is automatic: Active when created, Expiring Soon once 3 months or less are left to the End Date, Expired when the End Date is reached.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FieldLabel label="Start Date" required>
+              <input type="date" required value={form.startDate} onChange={(e) => set("startDate", e.target.value)} className={inputClass} />
             </FieldLabel>
-            <FieldLabel label="Start Date">
+            <FieldLabel label="End Date" required>
               <input
                 type="date"
-                value={form.startDate}
-                onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                className={inputClass}
-              />
-            </FieldLabel>
-            <FieldLabel label="End Date">
-              <input
-                type="date"
+                required
+                min={form.startDate || undefined}
                 value={form.endDate}
-                onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+                onChange={(e) => set("endDate", e.target.value)}
                 className={inputClass}
               />
             </FieldLabel>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FieldLabel label="Product / Solution">
-              <select
-                value={form.productId}
-                onChange={(e) => setForm({ ...form, productId: e.target.value })}
-                className={inputClass}
-              >
+              <select value={form.productId} onChange={(e) => set("productId", e.target.value)} className={inputClass}>
                 <option value="">— Select —</option>
                 {(lookups?.products ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
                 ))}
               </select>
             </FieldLabel>
             <FieldLabel label="Assigned PIC">
-              <select
-                value={form.picUserId}
-                onChange={(e) => setForm({ ...form, picUserId: e.target.value })}
-                className={inputClass}
-              >
+              <select value={form.picUserId} onChange={(e) => set("picUserId", e.target.value)} className={inputClass}>
                 <option value="">— Unassigned —</option>
                 {(lookups?.users ?? []).map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
                 ))}
               </select>
             </FieldLabel>
           </div>
-          <FieldLabel label="Site / Region Location">
-            <input
-              type="text"
-              value={form.siteLocation}
-              onChange={(e) => setForm({ ...form, siteLocation: e.target.value })}
-              className={inputClass}
-            />
-          </FieldLabel>
 
           {editing && (
             <button
@@ -410,9 +545,7 @@ export default function ServicesPage() {
             </button>
           )}
 
-          {can("services:write") && (
-            <FormActions onCancel={() => setModalOpen(false)} saving={saving} />
-          )}
+          {can("services:write") && <FormActions onCancel={() => setModalOpen(false)} saving={saving} disabled={Boolean(problem)} />}
         </form>
       </RecordModal>
     </AppShell>

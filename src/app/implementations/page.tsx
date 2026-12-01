@@ -14,7 +14,7 @@ import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
-import { IMPLEMENTATION_STAGES, IMPLEMENTATION_TYPES, IMPL_DUE_SOON_DAYS } from "@/shared/constants";
+import { IMPLEMENTATION_DEFAULT_MILESTONES, IMPLEMENTATION_STAGES, IMPLEMENTATION_TYPES, IMPL_DUE_SOON_DAYS } from "@/shared/constants";
 import { deadlineInfo, type DeadlineState } from "@/shared/deadline";
 import type { ImplementationItem, MilestoneItem } from "@/shared/types";
 import { useOpenFromLink } from "@/components/useOpenFromLink";
@@ -42,8 +42,6 @@ const TONE: Record<DeadlineState, "critical" | "high" | "normal" | "low" | "done
   closed: "done",
   none: "low",
 };
-
-const DEFAULT_MILESTONES = ["Kickoff & design sign-off", "Configuration complete", "UAT passed", "Production cut-over", "Handover to support"];
 
 const toDateInput = (v: string | null | undefined) => (v ? new Date(v).toISOString().slice(0, 10) : "");
 
@@ -162,7 +160,7 @@ export default function ImplementationsPage() {
     setForm({
       ...emptyForm,
       targetGoLive: target,
-      milestones: DEFAULT_MILESTONES.map((title, i) => ({ id: `ms-${Date.now()}-${i}`, title, completed: false })),
+      milestones: IMPLEMENTATION_DEFAULT_MILESTONES.map((title, i) => ({ id: `ms-${Date.now()}-${i}`, title, completed: false })),
       leadUserId: user ? String(user.id) : "",
     });
     setModalOpen(true);

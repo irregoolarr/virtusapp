@@ -1,15 +1,55 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt, lte, ne, type SQL } from "drizzle-orm";
 import { businessPartners, customers, db, products, serviceNumbers, users } from "@/db";
-import { definedFields, notFound, serialize } from "@/server/http";
-import type { ServiceItem } from "@/shared/types";
+import { ApiError, badRequest, definedFields, notFound, serialize } from "@/server/http";
+import type { ServiceStatus } from "@/shared/constants";
 import { serviceCreateSchema } from "@/shared/schemas";
+import { expiringHorizon, normalizeServiceTypes, serviceStatus } from "@/shared/serviceRules";
+import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
 import type { z } from "zod";
 import { parseDateOrNull } from "./common";
 import { moveToRecycleBin } from "./recycleBin";
+import { assignToMenus } from "./serviceAssignments";
 
 type CreateInput = z.output<typeof serviceCreateSchema>;
+type ServiceRow = typeof serviceNumbers.$inferSelect;
 
 const normalizeNumber = (n: string) => n.trim().toUpperCase();
+
+/** A row as the API returns it: types are never null and the status is worked out from the End Date right now. */
+const present = (row: ServiceRow) => ({
+  ...row,
+  serviceTypes: normalizeServiceTypes(row.serviceTypes),
+  status: serviceStatus(row.endDate),
+});
+
+function contractDate(value: string, label: string): Date {
+  const date = parseDateOrNull(value);
+  if (!date) throw badRequest(`${label} is not a valid date`);
+  return date;
+}
+
+function checkPeriod(start: Date, end: Date): void {
+  if (end.getTime() < start.getTime()) throw badRequest("End Date must be on or after the Start Date");
+}
+
+/** Turns the database's unique-number violation (two saves racing each other) into the same friendly 409. */
+function duplicateNumber(err: unknown, serviceNumber: string): unknown {
+  const e = err as { code?: string; cause?: { code?: string } };
+  return (e?.code ?? e?.cause?.code) === "23505" ? new ApiError(409, `Service number ${serviceNumber} already exists`) : err;
+}
+
+async function ensureNumberFree(serviceNumber: string, exceptId?: number): Promise<void> {
+  const [taken] = await db
+    .select({ id: serviceNumbers.id })
+    .from(serviceNumbers)
+    .where(
+      exceptId === undefined
+        ? eq(serviceNumbers.serviceNumber, serviceNumber)
+        : and(eq(serviceNumbers.serviceNumber, serviceNumber), ne(serviceNumbers.id, exceptId))
+    )
+    .limit(1);
+  if (taken) throw new ApiError(409, `Service number ${serviceNumber} already exists`);
+}
 
 export async function listServiceNumbers(): Promise<ServiceItem[]> {
   const rows = await db
@@ -28,61 +68,99 @@ export async function listServiceNumbers(): Promise<ServiceItem[]> {
     .leftJoin(products, eq(serviceNumbers.productId, products.id))
     .leftJoin(users, eq(serviceNumbers.picUserId, users.id))
     .orderBy(desc(serviceNumbers.createdAt));
-  return rows.map(({ item, ...refs }) => serialize({ ...item, ...refs }));
+  return rows.map(({ item, ...refs }) => serialize({ ...present(item), ...refs }));
 }
 
-export async function createServiceNumber(d: CreateInput, actorId: number) {
+export async function createServiceNumber(d: CreateInput, actorId: number): Promise<ServiceSaveResponse> {
+  const number = normalizeNumber(d.serviceNumber);
+  const start = contractDate(d.startDate, "Start Date");
+  const end = contractDate(d.endDate, "End Date");
+  checkPeriod(start, end);
+  await ensureNumberFree(number);
+  const types = normalizeServiceTypes(d.serviceTypes);
+
   const [created] = await db
     .insert(serviceNumbers)
     .values({
-      serviceNumber: normalizeNumber(d.serviceNumber),
+      serviceNumber: number,
+      pid: d.pid?.trim() || null,
       title: d.title,
-      category: d.category,
+      serviceTypes: types,
       slaTier: d.slaTier,
-      status: d.status,
-      monthlyFeeIdr: d.monthlyFeeIdr,
-      startDate: parseDateOrNull(d.startDate) ?? new Date(),
-      endDate: parseDateOrNull(d.endDate) ?? new Date(Date.now() + 365 * 86_400_000),
+      status: serviceStatus(end), // every new service is Active unless its contract is already short or over
+      priceIdr: d.priceIdr,
+      startDate: start,
+      endDate: end,
       customerId: d.customerId,
       partnerId: d.partnerId ?? null,
       productId: d.productId ?? null,
       picUserId: d.picUserId ?? actorId,
-      siteLocation: d.siteLocation ?? null,
       notes: d.notes ?? null,
     })
-    .returning();
-  return serialize(created);
+    .returning()
+    .catch((err) => {
+      throw duplicateNumber(err, number);
+    });
+
+  const { assigned, notes } = await assignToMenus(created, types, actorId);
+  return { item: serialize(present(created)), assigned, notes };
 }
 
-export async function updateServiceNumber(id: number, d: Partial<CreateInput>) {
-  const start = d.startDate !== undefined ? parseDateOrNull(d.startDate) : undefined;
-  const end = d.endDate !== undefined ? parseDateOrNull(d.endDate) : undefined;
+export async function updateServiceNumber(id: number, d: Partial<CreateInput>, actorId: number): Promise<ServiceSaveResponse> {
+  const [before] = await db.select().from(serviceNumbers).where(eq(serviceNumbers.id, id)).limit(1);
+  if (!before) throw notFound();
+
+  const start = d.startDate !== undefined ? contractDate(d.startDate, "Start Date") : before.startDate;
+  const end = d.endDate !== undefined ? contractDate(d.endDate, "End Date") : before.endDate;
+  checkPeriod(start, end);
+  const number = d.serviceNumber !== undefined ? normalizeNumber(d.serviceNumber) : undefined;
+  if (number !== undefined && number !== before.serviceNumber) await ensureNumberFree(number, id);
+  const types = d.serviceTypes !== undefined ? normalizeServiceTypes(d.serviceTypes) : undefined;
+
   const patch = {
     updatedAt: new Date(),
-    ...definedFields(d, [
-      "title",
-      "category",
-      "slaTier",
-      "status",
-      "monthlyFeeIdr",
-      "customerId",
-      "partnerId",
-      "productId",
-      "picUserId",
-      "siteLocation",
-      "notes",
-    ] as const),
-    ...(d.serviceNumber !== undefined && { serviceNumber: normalizeNumber(d.serviceNumber) }),
-    // start/end dates are NOT NULL: ignore unparseable values instead of writing null.
-    ...(start && { startDate: start }),
-    ...(end && { endDate: end }),
+    ...definedFields(d, ["title", "slaTier", "priceIdr", "customerId", "partnerId", "productId", "picUserId", "notes"] as const),
+    ...(number !== undefined && { serviceNumber: number }),
+    ...(d.pid !== undefined && { pid: d.pid?.trim() || null }),
+    ...(types !== undefined && { serviceTypes: types }),
+    startDate: start,
+    endDate: end,
+    status: serviceStatus(end),
   };
-  const [updated] = await db.update(serviceNumbers).set(patch).where(eq(serviceNumbers.id, id)).returning();
+  const [updated] = await db
+    .update(serviceNumbers)
+    .set(patch)
+    .where(eq(serviceNumbers.id, id))
+    .returning()
+    .catch((err) => {
+      throw duplicateNumber(err, number ?? before.serviceNumber);
+    });
   if (!updated) throw notFound();
-  return serialize(updated);
+
+  // Only types that were just ticked are assigned; the ones already saved are left as they are.
+  const had = new Set(normalizeServiceTypes(before.serviceTypes));
+  const { assigned, notes } = await assignToMenus(updated, (types ?? []).filter((t) => !had.has(t)), actorId);
+  return { item: serialize(present(updated)), assigned, notes };
 }
 
 /** Moves the record to the Recycle Bin (restorable for RECYCLE_BIN_DAYS). */
 export async function deleteServiceNumber(id: number, actorId: number | null = null): Promise<void> {
   await moveToRecycleBin("service", id, actorId);
+}
+
+/**
+ * Writes the status each service should have today (Active → Expiring Soon → Expired) into the table.
+ * The list and the dashboard already work it out live; this keeps the stored column right for
+ * exports and queries. Run by the scheduler every minute. Returns how many rows changed.
+ */
+export async function syncServiceStatuses(now: Date = new Date()): Promise<number> {
+  const horizon = expiringHorizon(now);
+  const move = async (status: ServiceStatus, when: SQL | undefined) =>
+    (await db.update(serviceNumbers).set({ status }).where(and(when, ne(serviceNumbers.status, status))).returning({ id: serviceNumbers.id })).length;
+  const counts = await Promise.all([
+    move("Expired", lte(serviceNumbers.endDate, now)),
+    move("Expiring Soon", and(gt(serviceNumbers.endDate, now), lte(serviceNumbers.endDate, horizon))),
+    move("Active", gt(serviceNumbers.endDate, horizon)),
+  ]);
+  return counts.reduce((sum, n) => sum + n, 0);
 }

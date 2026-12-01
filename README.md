@@ -10,7 +10,7 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 - **Implementation Status**: Project rollout tracking (`Kickoff` -> `Configuration` -> `UAT / Staging` -> `Go-Live`), completion percentage, milestones, and blocker tracking.
 - **POC Status**: Proof-of-concept funnel (`Scoping` -> `Active Trial` -> `Evaluation` -> `Approved`) with success criteria and evaluation scorecards.
 - **Customer & Business Partner Info**: Enterprise customer accounts, primary/escalation contacts, vendor/principal/integrator partners, and account managers.
-- **Service Number List**: Unique contract/circuit registry (`SRV-*`), SLA tiers, monthly recurring fees, expiry alerts, and one-click reminder scheduling.
+- **Service Number List**: Unique contract/circuit registry (`SRV-*`) with PID, customer, partner, product, assigned PIC and price. The Service Type (Installation / Maintenance → Preventive, Corrective) adds the service to the Implementation and Preventive menus automatically, and its status (Active → Expiring Soon → Expired) follows the End Date by itself. Expiry alerts and one-click reminder scheduling.
 - **Product & Solution Catalog**: Managed service SKUs, target SLAs, vendor mapping, pricing models, and active deployment counts.
 - **Event Management & Reporting**: Scheduled reminders (one-time or recurring `Daily`/`Weekly`/`Monthly`) with a background PostgreSQL worker (`src/instrumentation.ts`), live SMTP email alerting (`nodemailer`) + Sandbox Outbox audit log, CSV exports, and email digest dispatch.
 - **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) and live interactive Role-Based Access Control permission matrix.
@@ -294,9 +294,24 @@ src/
 
 ## Currency
 
-All amounts (monthly fee, unit price, MRR) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
+All amounts (service price, unit price, service value) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
 The dashboard shows a USD/IDR reference line from **Bank Indonesia — Kurs Transaksi BI** (`wskursbi.asmx`, middle of buy/sell),
 cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot be reached. USD is information only.
+
+## Service Numbers workflow
+
+- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Status, Price Service (IDR), SLA Tier, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC. Category and Site / Region were removed.
+- **Service Type** is Installation and/or Maintenance; Maintenance is Preventive, Corrective or both. At least one is required. What each one does when the service is saved:
+
+  | Ticked | Result |
+  |---|---|
+  | **Installation** | A new **Implementation** project (Kickoff, standard milestones) is added, led by the PIC. Its go-live target is the service's Start Date when that is still ahead. |
+  | **Preventive** | The first **Preventive** visit (quarterly, standard checklist) is scheduled for the PIC: one quarter after the Start Date, or the next quarterly date if the service already runs, at 09:00 WIB. |
+  | **Corrective** | No ticket is created (a ticket is an incident with an SLA clock). Instead the **Corrective** form only offers services that include Corrective, and the API refuses a ticket on a service that doesn't. Services saved before types existed stay open to every menu. |
+
+  Customer, Partner, Product and PIC are copied to the new record; the owner gets the usual assignment email. Only types that were **newly ticked** are assigned, and a menu that already has a record for the service is left alone, so saving again never duplicates. Unticking a type or deleting the service never deletes records already created. An expired contract adds nothing. This runs whatever other permissions the person saving the service has.
+- **Status is automatic** and cannot be edited: **Active** when the service is created, **Expiring Soon** once 3 months or less are left to the End Date, **Expired** when the End Date is reached. The list works it out live, and the scheduler also keeps the stored value in step.
+- **Existing databases:** this release removes two columns and adds two, so `pnpm db:push` asks questions once (back up first, see *Deploying updates*): for `pid` and for `service_types` pick **create column** (the default; never "rename"), then confirm **Yes, I want to remove 2 columns** (Category and Site / Region). Existing prices, statuses and Recycle Bin entries keep working; old services show no Service Type until edited.
 
 ## Corrective Maintenance workflow
 
@@ -306,7 +321,7 @@ cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot
   - A Critical ticket open longer than **Critical Escalation (Minutes)** in **Settings** emails all Super Admins and Service Managers once.
   - A ticket past its SLA target emails the owner and managers once.
   - These checks run with the reminder scheduler (local), the cron endpoint, **Run Due Reminders**, and automatically when the Dashboard or Corrective list is opened (at most once a minute).
-- **Service number** list is filtered by the selected customer, and the API rejects a service that belongs to another customer.
+- **Service number** list is filtered by the selected customer and by Service Type (only services that include Corrective are offered); the API rejects a service that belongs to another customer or doesn't include Corrective.
 - Every change, email and file is recorded in the ticket's **Activity History**.
 - Record codes (CM-2026-001…) come from the database sequence, so they are unique and never reused after a delete.
 

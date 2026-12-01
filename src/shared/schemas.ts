@@ -24,7 +24,7 @@ import {
   POC_STAGES,
   PREVENTIVE_STAGES,
   PRODUCT_STATUSES,
-  SERVICE_STATUSES,
+  SERVICE_TYPES,
   SEVERITIES,
   SLA_TIERS,
 } from "./constants";
@@ -131,20 +131,27 @@ export const partnerCreateSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
+const contractDate = z
+  .string()
+  .refine((v) => v.trim() !== "" && !Number.isNaN(new Date(v).getTime()), "Enter a valid date");
+
+// Status is not an input: the server sets it from the End Date (Active → Expiring Soon → Expired).
 export const serviceCreateSchema = z.object({
-  serviceNumber: z.string().min(3).max(64),
-  title: z.string().min(2).max(160),
-  category: z.string().min(2).max(80),
+  serviceNumber: z.string().trim().min(3).max(64),
+  pid: z.string().trim().max(64).optional().nullable(),
+  title: z.string().trim().min(2).max(160),
+  // "Maintenance" is stored as Preventive and/or Corrective, so a type is always one of the three.
+  serviceTypes: z
+    .array(z.enum(SERVICE_TYPES))
+    .min(1, "Choose a service type: Installation, Maintenance (Preventive and/or Corrective), or both"),
   slaTier: z.enum(SLA_TIERS).default("24x7 Platinum"),
-  status: z.enum(SERVICE_STATUSES).default("Active"),
-  monthlyFeeIdr: z.number().int().min(0).default(0),
-  startDate: z.string(),
-  endDate: z.string(),
+  priceIdr: z.number().int().min(0).default(0),
+  startDate: contractDate,
+  endDate: contractDate,
   customerId: z.number().int().positive(),
   partnerId: z.number().int().positive().optional().nullable(),
   productId: z.number().int().positive().optional().nullable(),
   picUserId: z.number().int().positive().optional().nullable(),
-  siteLocation: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 

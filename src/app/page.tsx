@@ -26,7 +26,7 @@ interface DashboardPayload {
     approvedPocs: number;
     activeServices: number;
     expiringServices: number;
-    monthlyRecurringIdr: number;
+    activeServiceValueIdr: number;
     scheduledEvents: number;
   };
   incidentsByCustomer: Array<{ customer: string; total: number; open: number }>;
@@ -196,8 +196,8 @@ export default function DashboardPage() {
               href: "/implementations",
             },
             {
-              label: "Monthly recurring",
-              value: loading && !m ? "…" : formatCurrency(m?.monthlyRecurringIdr ?? 0),
+              label: "Active service value",
+              value: loading && !m ? "…" : formatCurrency(m?.activeServiceValueIdr ?? 0),
               note: m && m.expiringServices > 0 ? `${m.expiringServices} contracts expiring in 30 days` : `${m?.activeServices ?? 0} active services`,
               tone: m && m.expiringServices > 0 ? "warn" : "neutral",
               href: "/services",

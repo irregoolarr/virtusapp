@@ -19,6 +19,7 @@ import { logActivity, notifyByEmail } from "./activities";
 import {
   checkCategory,
   checkServiceBelongsToCustomer,
+  checkServiceCoversCorrective,
   customerContact,
   getCommentCounts,
   managerEmails,
@@ -90,6 +91,7 @@ export async function createCorrective(d: CreateInput, actorId: number) {
   requireResolution(d.status, d.resolutionDetail);
   checkCategory(CM_CATEGORIES, d.category, d.subcategory);
   await checkServiceBelongsToCustomer(d.serviceNumberId, d.customerId);
+  await checkServiceCoversCorrective(d.serviceNumberId);
 
   const now = new Date();
   const seq = await nextSequence(correctiveMaintenances.id);
@@ -154,6 +156,10 @@ export async function updateCorrective(id: number, d: UpdateInput, actorId: numb
       d.serviceNumberId !== undefined ? d.serviceNumberId : before.serviceNumberId,
       d.customerId !== undefined ? d.customerId : before.customerId
     );
+  }
+  // Only a newly picked service is checked: old tickets keep working if their service later drops Corrective.
+  if (d.serviceNumberId !== undefined && d.serviceNumberId !== before.serviceNumberId) {
+    await checkServiceCoversCorrective(d.serviceNumberId);
   }
 
   const statusChanged = d.status !== undefined && d.status !== before.status;

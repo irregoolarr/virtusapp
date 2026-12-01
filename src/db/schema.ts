@@ -11,6 +11,7 @@ import {
   timestamp,
   jsonb,
 } from "drizzle-orm/pg-core";
+import type { ServiceType } from "../shared/constants";
 
 /** Raw file bytes (used only when Google Drive storage is not configured). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -128,11 +129,20 @@ export const products = pgTable("products", {
 export const serviceNumbers = pgTable("service_numbers", {
   id: serial("id").primaryKey(),
   serviceNumber: varchar("service_number", { length: 64 }).notNull().unique(),
+  /** Project ID the service belongs to (free text). */
+  pid: varchar("pid", { length: 64 }),
+  /** Shown as "Service Name". */
   title: varchar("title", { length: 160 }).notNull(),
-  category: varchar("category", { length: 80 }).notNull(),
+  /**
+   * Installation / Preventive / Corrective (see SERVICE_TYPES). Nullable on purpose: Recycle Bin copies
+   * made before this column existed restore without it, and null reads as "no type chosen yet".
+   */
+  serviceTypes: jsonb("service_types").$type<ServiceType[]>().default([]),
   slaTier: varchar("sla_tier", { length: 60 }).notNull().default("24x7 Platinum"),
+  /** Kept in step with endDate (Active → Expiring Soon → Expired), never typed in. */
   status: varchar("status", { length: 40 }).notNull().default("Active"),
-  monthlyFeeIdr: rupiah("monthly_fee_idr"),
+  /** Shown as "Price Service". The column keeps its old name so existing data and Recycle Bin copies stay valid. */
+  priceIdr: rupiah("monthly_fee_idr"),
   startDate: timestamp("start_date").notNull(),
   endDate: timestamp("end_date").notNull(),
   customerId: integer("customer_id")
@@ -141,7 +151,6 @@ export const serviceNumbers = pgTable("service_numbers", {
   partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   picUserId: integer("pic_user_id").references(() => users.id, { onDelete: "set null" }),
-  siteLocation: text("site_location"),
   notes: text("notes"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),

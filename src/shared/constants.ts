@@ -41,7 +41,21 @@ export const PARTNER_TIERS = ["Platinum", "Gold", "Silver", "Authorized"] as con
 export const PARTNER_STATUSES = ["Active", "Onboarding", "Inactive"] as const;
 
 export const SLA_TIERS = ["24x7 Platinum", "8x5 Gold", "Standard"] as const;
-export const SERVICE_STATUSES = ["Active", "Provisioning", "Suspended", "Expiring Soon", "Expired"] as const;
+
+/** Never typed in: a service's status follows its End Date (see shared/serviceRules.ts). */
+export const SERVICE_STATUSES = ["Active", "Expiring Soon", "Expired"] as const;
+export type ServiceStatus = (typeof SERVICE_STATUSES)[number];
+/** A service is "Expiring Soon" once this many months (or fewer) are left to its End Date. */
+export const SERVICE_EXPIRING_MONTHS = 3;
+
+/**
+ * What a service number is for. The form offers Installation and Maintenance; Maintenance is
+ * stored as its two kinds, Preventive and/or Corrective, so "Maintenance" itself is never saved.
+ * Installation → Implementation menu · Preventive → Preventive menu · Corrective → Corrective menu.
+ */
+export const SERVICE_TYPES = ["Installation", "Preventive", "Corrective"] as const;
+export type ServiceType = (typeof SERVICE_TYPES)[number];
+export const MAINTENANCE_TYPES = ["Preventive", "Corrective"] as const satisfies readonly ServiceType[];
 
 export const PRODUCT_STATUSES = ["Active", "Beta", "End of Support"] as const;
 
@@ -121,6 +135,14 @@ export const IMPLEMENTATION_TYPES = [
 ] as const;
 /** Lead is reminded this many days before the target go-live. */
 export const IMPL_DUE_SOON_DAYS = 7;
+/** Plan pre-filled on every new project (the form and the Service Number auto-assign both use it). */
+export const IMPLEMENTATION_DEFAULT_MILESTONES = [
+  "Kickoff & design sign-off",
+  "Configuration complete",
+  "UAT passed",
+  "Production cut-over",
+  "Handover to support",
+] as const;
 
 // ---- POC -------------------------------------------------------------------------
 

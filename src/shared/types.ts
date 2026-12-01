@@ -5,6 +5,7 @@
 // Services return `Wire<...>` values (Dates become ISO strings, exactly as JSON
 // sends them), so a drift between the API and these types fails to compile.
 import type * as db from "@/db/schema";
+import type { ServiceStatus, ServiceType } from "./constants";
 
 /** JSON wire form of a value: Date fields become ISO strings. */
 export type Wire<T> = T extends Date
@@ -88,7 +89,13 @@ export type CustomerItem = CustomerRecord &
 
 export type PartnerItem = PartnerRecord;
 
-export type ServiceItem = ServiceRecord & {
+/** A service number as the API returns it: types are never null, and status always follows the End Date. */
+export type ServiceView = Omit<ServiceRecord, "serviceTypes" | "status"> & {
+  serviceTypes: ServiceType[];
+  status: ServiceStatus;
+};
+
+export type ServiceItem = ServiceView & {
   customerName: string | null;
   customerEmail: string | null;
   partnerName: string | null;
@@ -96,6 +103,21 @@ export type ServiceItem = ServiceRecord & {
   picName: string | null;
   picAvatarColor: string | null;
 };
+
+/** Where a saved service number was automatically added (Installation → Implementation, Preventive → Preventive). */
+export interface ServiceAssignment {
+  menu: "Implementation" | "Preventive";
+  /** Code of the record that was created, e.g. "IMP-2026-004". */
+  code: string;
+}
+
+/** Response of creating / updating a service number. */
+export interface ServiceSaveResponse {
+  item: ServiceView;
+  assigned: ServiceAssignment[];
+  /** Things the user should know, e.g. a menu record that could not be created, or an expired contract. */
+  notes: string[];
+}
 
 export type ProductItem = ProductRecord & { partnerName: string | null; activeDeployments: number };
 
@@ -140,7 +162,7 @@ export interface LookupsData {
   customers: Array<{ id: number; name: string; code: string }>;
   partners: Array<{ id: number; name: string; code: string }>;
   products: Array<{ id: number; name: string; sku: string }>;
-  services: Array<{ id: number; serviceNumber: string; title: string; customerId: number }>;
+  services: Array<{ id: number; serviceNumber: string; title: string; customerId: number; serviceTypes: ServiceType[] }>;
   users: Array<{ id: number; name: string; email: string; jobTitle: string; avatarColor: string; availability: string; isActive: boolean }>;
   roles: Array<{ id: number; name: string; slug: string }>;
   badges: { corrective: number; preventive: number; events: number };

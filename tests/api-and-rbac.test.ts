@@ -30,6 +30,9 @@ async function api(path: string, options: RequestInit = {}, cookie?: string) {
   return { res, status: res.status, json, text };
 }
 
+/** YYYY-MM-DD, `days` from today (UTC) — contract dates in tests are relative so they never go stale. */
+const dayOffset = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
 async function loginAs(email: string, password = ADMIN_PASSWORD): Promise<string> {
   const { res, status, json } = await api("/api/auth/login", {
     method: "POST",
@@ -256,13 +259,13 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
       method: "POST",
       body: JSON.stringify({
         serviceNumber: "SRV-TEST-9901",
+        pid: "PID-TEST-9901",
         title: "Automated Integration Circuit",
-        category: "Managed Network",
+        serviceTypes: ["Corrective"],
         slaTier: "24x7 Platinum",
-        status: "Active",
-        monthlyFeeIdr: 1200,
-        startDate: "2026-01-01",
-        endDate: "2026-12-31",
+        priceIdr: 1200,
+        startDate: dayOffset(-30),
+        endDate: dayOffset(400),
         customerId,
         partnerId,
         productId,
@@ -272,6 +275,18 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   );
   assert.equal(srvRes.status, 201);
   const serviceId = (srvRes.json as { item: { id: number } }).item.id;
+  {
+    // The list shows the new columns: PID, Partner, Service Type, Price Service, and an automatic status
+    const list = await api("/api/services", {}, adminCookie);
+    const row = (list.json as { items: Array<Record<string, unknown>> }).items.find((s) => s.id === serviceId);
+    assert.ok(row);
+    assert.equal(row.pid, "PID-TEST-9901");
+    assert.equal(row.partnerName, "Test Partner Net");
+    assert.deepEqual(row.serviceTypes, ["Corrective"]);
+    assert.equal(row.priceIdr, 1200);
+    assert.equal(row.status, "Active");
+    for (const gone of ["category", "siteLocation", "monthlyFeeIdr"]) assert.ok(!(gone in row), `${gone} must be gone`);
+  }
 
   // 3. Preventive, Implementation, POC CRUD + Comment
   const pmRes = await api(
@@ -544,9 +559,9 @@ test("Corrective: categories, SLA default & breach alert, resolve → close → 
   const srv = await post("/api/services", {
     serviceNumber: `SRV-SLA-${Date.now()}`,
     title: "Test link",
-    category: "Connectivity",
-    startDate: "2026-01-01",
-    endDate: "2027-01-01",
+    serviceTypes: ["Corrective"],
+    startDate: dayOffset(-30),
+    endDate: dayOffset(400),
     customerId: custAId,
   });
   const srvId = (srv.json as { item: { id: number } }).item.id;
@@ -771,4 +786,152 @@ test("POC: decision guard, review alerts, extend, approve", async () => {
   for (const c of ["POC Created", "Overdue", "Decision: Extended", "Decision: Success"]) assert.ok(cats.includes(c), `missing ${c}: ${cats.join(", ")}`);
 
   assert.equal((await api(`/api/poc/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
+});
+
+test("Service numbers: Service Type fills the menus, status follows the End Date, Corrective only on covered services", async () => {
+  const adminCookie = await loginAs(ADMIN_EMAIL);
+  const call = (path: string, method: string, body?: unknown) =>
+    api(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, adminCookie);
+  const post = (path: string, body: unknown) => call(path, "POST", body);
+  const stamp = Date.now();
+
+  const partner = await post("/api/partners", { name: `Svc Partner ${stamp}`, partnerType: "Vendor / Principal", specialization: "SD-WAN", contactName: "Pat Partner", contactEmail: "p@svc.example" });
+  const customer = await post("/api/customers", { name: `Svc Customer ${stamp}`, industry: "Telecom", contactName: "Cam Customer", contactEmail: "c@svc.example" });
+  const product = await post("/api/products", { sku: `SVC-${stamp}`, name: `Svc Product ${stamp}`, category: "Network", vendorName: "Vendor Co", description: "Managed SD-WAN" });
+  const partnerId = (partner.json as { item: { id: number } }).item.id;
+  const customerId = (customer.json as { item: { id: number } }).item.id;
+  const productId = (product.json as { item: { id: number } }).item.id;
+  const me = ((await api("/api/auth/me", {}, adminCookie)).json as { user: { id: number } }).user.id;
+
+  type Saved = { item: { id: number; status: string; serviceTypes: string[]; serviceNumber: string }; assigned: Array<{ menu: string; code: string }>; notes: string[] };
+  const base = { title: "SD-WAN Jakarta", priceIdr: 15_000_000, customerId, partnerId, productId, picUserId: me };
+
+  // ---- Installation + Maintenance (Preventive + Corrective), starting in 60 days ----
+  const startIn60 = dayOffset(60);
+  const full = await post("/api/services", {
+    ...base,
+    serviceNumber: `srv-types-${stamp}`,
+    pid: "PID-100",
+    serviceTypes: ["Corrective", "Installation", "Preventive"], // order does not matter
+    startDate: startIn60,
+    endDate: dayOffset(425),
+    status: "Suspended", // ignored: status is automatic
+    category: "Managed Network", // removed field: ignored
+  });
+  assert.equal(full.status, 201, JSON.stringify(full.json));
+  const fullSaved = full.json as Saved;
+  const fullId = fullSaved.item.id;
+  assert.equal(fullSaved.item.serviceNumber, `SRV-TYPES-${stamp}`);
+  assert.deepEqual(fullSaved.item.serviceTypes, ["Installation", "Preventive", "Corrective"]);
+  assert.equal(fullSaved.item.status, "Active", "a new service starts Active whatever the client sent");
+  assert.deepEqual(fullSaved.assigned.map((a) => a.menu).sort(), ["Implementation", "Preventive"], "Corrective creates no record");
+
+  const implList = (await api("/api/implementations", {}, adminCookie)).json as { items: Array<Record<string, unknown>> };
+  const project = implList.items.find((p) => p.serviceNumberId === fullId);
+  assert.ok(project, "an Implementation project was added for the Installation type");
+  assert.equal(project.projectCode, fullSaved.assigned.find((a) => a.menu === "Implementation")?.code);
+  assert.equal(project.status, "Kickoff");
+  assert.equal(project.customerId, customerId);
+  assert.equal(project.partnerId, partnerId);
+  assert.equal(project.productId, productId);
+  assert.equal(project.leadUserId, me);
+  assert.match(String(project.title), /^Installation — SD-WAN Jakarta$/);
+  assert.equal(String(project.targetGoLive).slice(0, 10), startIn60, "go-live target is the service start date");
+  assert.equal((project.milestones as unknown[]).length, 5);
+
+  const pmList = (await api("/api/maintenance/preventive", {}, adminCookie)).json as { items: Array<Record<string, unknown>> };
+  const plan = pmList.items.find((p) => p.serviceNumberId === fullId);
+  assert.ok(plan, "a Preventive visit was added for the Preventive type");
+  assert.equal(plan.planCode, fullSaved.assigned.find((a) => a.menu === "Preventive")?.code);
+  assert.equal(plan.status, "Scheduled");
+  assert.equal(plan.frequency, "Quarterly");
+  assert.equal(plan.assigneeId, me);
+  assert.equal(plan.customerId, customerId);
+  const firstVisit = new Date(String(plan.scheduledDate)).getTime();
+  const expectedVisit = new Date(`${startIn60}T00:00:00Z`);
+  expectedVisit.setUTCMonth(expectedVisit.getUTCMonth() + 3);
+  assert.ok(Math.abs(firstVisit - expectedVisit.getTime()) < 4 * 86_400_000, "first visit is one quarter after the service starts");
+
+  const cmList = (await api("/api/maintenance/corrective", {}, adminCookie)).json as { items: Array<Record<string, unknown>> };
+  assert.ok(!cmList.items.some((t) => t.serviceNumberId === fullId), "no Corrective ticket is invented for the service");
+
+  // Saving again changes nothing: only newly ticked types are assigned, and never twice
+  const again = await call(`/api/services/${fullId}`, "PATCH", { title: "SD-WAN Jakarta (renamed)", serviceTypes: ["Installation", "Preventive", "Corrective"] });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.deepEqual((again.json as Saved).assigned, []);
+  const implAfter = (await api("/api/implementations", {}, adminCookie)).json as { items: Array<{ serviceNumberId: number | null }> };
+  assert.equal(implAfter.items.filter((p) => p.serviceNumberId === fullId).length, 1);
+
+  // Lookups carry the types so forms can offer the right services
+  const lookups = (await api("/api/lookups", {}, adminCookie)).json as { services: Array<{ id: number; serviceTypes: string[] }> };
+  assert.deepEqual(lookups.services.find((s) => s.id === fullId)?.serviceTypes, ["Installation", "Preventive", "Corrective"]);
+
+  // ---- Maintenance → Corrective only: nothing is created; ticking Installation later adds the project ----
+  const corrOnly = await post("/api/services", { ...base, serviceNumber: `SRV-CM-${stamp}`, serviceTypes: ["Corrective"], startDate: dayOffset(-10), endDate: dayOffset(400) });
+  assert.equal(corrOnly.status, 201);
+  const corrId = (corrOnly.json as Saved).item.id;
+  assert.deepEqual((corrOnly.json as Saved).assigned, []);
+  const added = await call(`/api/services/${corrId}`, "PATCH", { serviceTypes: ["Installation", "Corrective"] });
+  assert.deepEqual((added.json as Saved).assigned.map((a) => a.menu), ["Implementation"]);
+  // an already-running service has no go-live target until the lead sets one
+  const implNow = (await api("/api/implementations", {}, adminCookie)).json as { items: Array<{ serviceNumberId: number | null; targetGoLive: string | null }> };
+  assert.equal(implNow.items.find((p) => p.serviceNumberId === corrId)?.targetGoLive, null);
+
+  // ---- Corrective tickets only on services that include Corrective ----
+  const instOnly = await post("/api/services", { ...base, serviceNumber: `SRV-INST-${stamp}`, serviceTypes: ["Installation"], startDate: dayOffset(-10), endDate: dayOffset(400) });
+  const instId = (instOnly.json as Saved).item.id;
+  const ticket = { title: "Link down", description: "WAN link is down", severity: "High", category: "Network", subcategory: "Link Down", source: "Phone", customerId };
+  const refused = await post("/api/maintenance/corrective", { ...ticket, serviceNumberId: instId });
+  assert.equal(refused.status, 400);
+  assert.match((refused.json as { error: string }).error, /does not include Corrective/);
+  const accepted = await post("/api/maintenance/corrective", { ...ticket, serviceNumberId: fullId });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.json));
+  const ticketId = (accepted.json as { item: { id: number } }).item.id;
+  assert.equal((await call(`/api/maintenance/corrective/${ticketId}`, "PATCH", { serviceNumberId: instId })).status, 400, "cannot move a ticket onto an uncovered service");
+  // a service that later drops Corrective doesn't break the tickets it already has
+  assert.equal((await call(`/api/services/${fullId}`, "PATCH", { serviceTypes: ["Installation", "Preventive"] })).status, 200);
+  assert.equal((await call(`/api/maintenance/corrective/${ticketId}`, "PATCH", { title: "Link down (updated)", serviceNumberId: fullId })).status, 200);
+
+  // ---- Status follows the End Date; it can't be typed in ----
+  const soon = await post("/api/services", { ...base, serviceNumber: `SRV-SOON-${stamp}`, serviceTypes: ["Corrective"], startDate: dayOffset(-300), endDate: dayOffset(60) });
+  assert.equal((soon.json as Saved).item.status, "Expiring Soon");
+  const ended = await post("/api/services", { ...base, serviceNumber: `SRV-ENDED-${stamp}`, serviceTypes: ["Installation", "Preventive"], startDate: dayOffset(-400), endDate: dayOffset(-5) });
+  const endedSaved = ended.json as Saved;
+  assert.equal(endedSaved.item.status, "Expired");
+  assert.deepEqual(endedSaved.assigned, [], "an expired contract adds nothing to the menus");
+  assert.ok(endedSaved.notes.some((n) => /expired/.test(n)));
+  const listed = ((await api("/api/services", {}, adminCookie)).json as { items: Array<{ id: number; status: string }> }).items;
+  assert.equal(listed.find((s) => s.id === (soon.json as Saved).item.id)?.status, "Expiring Soon");
+  // extending the End Date brings the status back by itself
+  const extended = await call(`/api/services/${(ended.json as Saved).item.id}`, "PATCH", { endDate: dayOffset(500), status: "Expired" });
+  assert.equal((extended.json as Saved).item.status, "Active");
+  const sweep = await post("/api/events/process", {});
+  assert.equal(typeof (sweep.json as { services: { statusChanged: number } }).services.statusChanged, "number");
+
+  // ---- Validation ----
+  const valid = { ...base, serviceTypes: ["Corrective"], startDate: dayOffset(-1), endDate: dayOffset(400) };
+  assert.equal((await post("/api/services", { ...valid, serviceNumber: `SRV-V1-${stamp}`, serviceTypes: [] })).status, 400, "a Service Type is required");
+  assert.equal((await post("/api/services", { ...valid, serviceNumber: `SRV-V2-${stamp}`, serviceTypes: ["Maintenance"] })).status, 400, "Maintenance is stored as Preventive / Corrective");
+  const dup = await post("/api/services", { ...valid, serviceNumber: `srv-types-${stamp}` });
+  assert.equal(dup.status, 409);
+  assert.equal((await post("/api/services", { ...valid, serviceNumber: `SRV-V3-${stamp}`, startDate: dayOffset(10), endDate: dayOffset(5) })).status, 400, "End Date before Start Date");
+  assert.equal((await post("/api/services", { ...valid, serviceNumber: `SRV-V4-${stamp}`, endDate: "not a date" })).status, 400);
+  // two saves of the same new number at once: one wins, the other gets the friendly 409 (not a 500)
+  const racing = await Promise.all([1, 2].map(() => post("/api/services", { ...valid, serviceNumber: `SRV-RACE-${stamp}` })));
+  assert.deepEqual(racing.map((r) => r.status).sort(), [201, 409], JSON.stringify(racing.map((r) => r.json)));
+  const raceId = (racing.find((r) => r.status === 201)?.json as Saved).item.id;
+
+  // ---- Cleanup ----
+  const created = [fullId, corrId, instId, raceId, (soon.json as Saved).item.id, (ended.json as Saved).item.id];
+  assert.equal((await call(`/api/maintenance/corrective/${ticketId}`, "DELETE")).status, 200);
+  const linkedTo = async (path: string) =>
+    ((await api(path, {}, adminCookie)).json as { items: Array<{ id: number; serviceNumberId: number | null }> }).items.filter(
+      (r) => r.serviceNumberId !== null && created.includes(r.serviceNumberId)
+    );
+  for (const p of await linkedTo("/api/implementations")) await call(`/api/implementations/${p.id}`, "DELETE");
+  for (const p of await linkedTo("/api/maintenance/preventive")) await call(`/api/maintenance/preventive/${p.id}`, "DELETE");
+  for (const id of created) assert.equal((await call(`/api/services/${id}`, "DELETE")).status, 200);
+  await call(`/api/products/${productId}`, "DELETE");
+  await call(`/api/customers/${customerId}`, "DELETE");
+  await call(`/api/partners/${partnerId}`, "DELETE");
 });

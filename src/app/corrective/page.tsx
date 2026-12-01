@@ -142,10 +142,14 @@ export default function CorrectivePage() {
 
   // ---- Form helpers --------------------------------------------------------------
 
+  // Only services whose Service Type includes Corrective are offered (services with no type yet stay open;
+  // the service already on the ticket stays listed so editing an old ticket still shows it).
   const servicesForCustomer = useMemo(() => {
-    const all = lookups?.services ?? [];
-    return form.customerId ? all.filter((s) => String(s.customerId) === form.customerId) : all;
-  }, [lookups, form.customerId]);
+    const covered = (lookups?.services ?? []).filter(
+      (s) => s.serviceTypes.length === 0 || s.serviceTypes.includes("Corrective") || String(s.id) === form.serviceNumberId
+    );
+    return form.customerId ? covered.filter((s) => String(s.customerId) === form.customerId) : covered;
+  }, [lookups, form.customerId, form.serviceNumberId]);
 
   const setCustomer = (customerId: string) => {
     const keepService = (lookups?.services ?? []).some(
@@ -551,7 +555,7 @@ export default function CorrectivePage() {
             <FieldLabel label="Service Number">
               <select value={form.serviceNumberId} onChange={(e) => setService(e.target.value)} className={inputClass}>
                 <option value="">
-                  {form.customerId && servicesForCustomer.length === 0 ? "— This customer has no services —" : "— Select service ID —"}
+                  {form.customerId && servicesForCustomer.length === 0 ? "— No Corrective service for this customer —" : "— Select service ID —"}
                 </option>
                 {servicesForCustomer.map((s) => (
                   <option key={s.id} value={s.id}>

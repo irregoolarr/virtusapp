@@ -71,6 +71,24 @@ export async function checkServiceBelongsToCustomer(
   }
 }
 
+/**
+ * A Corrective ticket can only be raised on a service whose Service Type includes Corrective.
+ * Services with no type at all (saved before types existed) stay open to every menu.
+ */
+export async function checkServiceCoversCorrective(serviceNumberId: number | null | undefined): Promise<void> {
+  if (!serviceNumberId) return;
+  const [srv] = await db
+    .select({ number: serviceNumbers.serviceNumber, types: serviceNumbers.serviceTypes })
+    .from(serviceNumbers)
+    .where(eq(serviceNumbers.id, serviceNumberId))
+    .limit(1);
+  if (!srv) throw badRequest("Service number not found");
+  const types = srv.types ?? [];
+  if (types.length > 0 && !types.includes("Corrective")) {
+    throw badRequest(`Service ${srv.number} does not include Corrective maintenance. Tick Corrective on the service number first.`);
+  }
+}
+
 /** Category must exist and the subcategory must belong to it. */
 export function checkCategory(categories: Record<string, readonly string[]>, category: string, subcategory: string): void {
   const subs = categories[category];

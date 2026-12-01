@@ -12,7 +12,7 @@ interface ReportData {
   summary: {
     totalCustomers: number;
     totalServices: number;
-    monthlyRecurringIdr: number;
+    totalPriceIdr: number;
     pmCompliancePct: number;
     avgImpProgress: number;
     pocSuccessPct: number;
@@ -27,7 +27,7 @@ interface ReportData {
     serviceNumber: string;
     title: string;
     slaTier: string;
-    monthlyFeeIdr: number;
+    priceIdr: number;
     endDate: string;
   }>;
   recentAlerts: Array<{
@@ -232,9 +232,9 @@ export default function ReportsPage() {
                   <span className="font-semibold tabular-nums">{s?.avgImpProgress ?? 0}%</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[#4B5563]">Managed Service MRR</span>
+                  <span className="text-[#4B5563]">Total Service Price</span>
                   <span className="font-semibold tabular-nums">
-                    {formatCurrency(s?.monthlyRecurringIdr ?? 0)}
+                    {formatCurrency(s?.totalPriceIdr ?? 0)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -273,7 +273,7 @@ export default function ReportsPage() {
                   <div className="flex items-center gap-4 text-[12px]">
                     <span className="px-2 py-0.5 rounded bg-[#EEF1F4]">{srv.slaTier}</span>
                     <span className="font-medium tabular-nums">
-                      {formatCurrency(srv.monthlyFeeIdr)}/mo
+                      {formatCurrency(srv.priceIdr)}
                     </span>
                     <span className="text-amber-700 font-medium">
                       Ends {formatShortDate(srv.endDate)}

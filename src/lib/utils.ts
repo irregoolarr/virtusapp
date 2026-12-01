@@ -15,6 +15,14 @@ export function formatShortDate(dateInput: string | Date | null | undefined): st
   });
 }
 
+/** A calendar date with its year, e.g. "31 Dec 2026". Contract dates are saved as UTC midnight, so they are shown in UTC. */
+export function formatDate(dateInput: string | Date | null | undefined): string {
+  if (!dateInput) return "—";
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 export function formatDateTime(dateInput: string | Date | null | undefined): string {
   if (!dateInput) return "—";
   const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;

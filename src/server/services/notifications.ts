@@ -153,13 +153,7 @@ async function serviceItems(now: number): Promise<Ranked[]> {
     })
     .from(serviceNumbers)
     .leftJoin(customers, eq(serviceNumbers.customerId, customers.id))
-    .where(
-      and(
-        notInArray(serviceNumbers.status, ["Expired", "Suspended"]),
-        gte(serviceNumbers.endDate, new Date(now)),
-        lte(serviceNumbers.endDate, new Date(now + SERVICE_EXPIRY_DAYS * DAY))
-      )
-    );
+    .where(and(gte(serviceNumbers.endDate, new Date(now)), lte(serviceNumbers.endDate, new Date(now + SERVICE_EXPIRY_DAYS * DAY))));
   return rows.map((r) => {
     const minutesLeft = (r.endDate.getTime() - now) / 60_000;
     return {

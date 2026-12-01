@@ -11,6 +11,7 @@ import {
   serviceNumbers,
   users,
 } from "@/db";
+import { normalizeServiceTypes } from "@/shared/serviceRules";
 import type { LookupsData } from "@/shared/types";
 
 const count = sql<number>`count(*)::int`;
@@ -30,6 +31,7 @@ export async function getLookups(): Promise<LookupsData> {
           serviceNumber: serviceNumbers.serviceNumber,
           title: serviceNumbers.title,
           customerId: serviceNumbers.customerId,
+          serviceTypes: serviceNumbers.serviceTypes,
         })
         .from(serviceNumbers)
         .orderBy(asc(serviceNumbers.serviceNumber)),
@@ -56,7 +58,7 @@ export async function getLookups(): Promise<LookupsData> {
     customers: customerRows,
     partners: partnerRows,
     products: productRows,
-    services: serviceRows,
+    services: serviceRows.map((s) => ({ ...s, serviceTypes: normalizeServiceTypes(s.serviceTypes) })),
     users: userRows,
     roles: roleRows,
     badges: {

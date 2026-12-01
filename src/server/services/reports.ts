@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from "@/lib/auth";
 import { sendAlertEmail } from "@/lib/mailer";
 import { escapeCsvCell, formatCurrency } from "@/lib/utils";
 import { serialize } from "@/server/http";
+import { serviceStatus } from "@/shared/serviceRules";
 import { reportEmailSchema } from "@/shared/schemas";
 import type { z } from "zod";
 
@@ -78,9 +79,9 @@ export async function buildReportCsv(scope: string): Promise<string> {
           "Service Number",
           r.serviceNumber,
           r.title,
-          r.status,
+          serviceStatus(r.endDate),
           r.slaTier,
-          `${formatCurrency(r.monthlyFeeIdr)}/mo`,
+          formatCurrency(r.priceIdr),
           new Date(r.endDate).toISOString().slice(0, 10),
         ]
           .map(escapeCsvCell)
@@ -150,7 +151,7 @@ export async function getReportSummary() {
     summary: {
       totalCustomers: cust.length,
       totalServices: srv.length,
-      monthlyRecurringIdr: srv.reduce((s, x) => s + x.monthlyFeeIdr, 0),
+      totalPriceIdr: srv.reduce((s, x) => s + x.priceIdr, 0),
       pmCompliancePct,
       avgImpProgress,
       pocSuccessPct,
@@ -175,7 +176,7 @@ export async function emailReportDigest(input: z.output<typeof reportEmailSchema
 
   const openCm = cm.filter((c) => !isCorrectiveDone(c.status)).length;
   const completedPm = pm.filter((p) => p.status === "Completed").length;
-  const mrrIdr = srv.reduce((s, x) => s + x.monthlyFeeIdr, 0);
+  const totalPriceIdr = srv.reduce((s, x) => s + x.priceIdr, 0);
 
   const reportBody = [
     `VirtusMS Executive Service Operations Digest`,
@@ -184,7 +185,7 @@ export async function emailReportDigest(input: z.output<typeof reportEmailSchema
     ``,
     `1. Corrective Maintenance: ${openCm} open / ${cm.length} total tickets`,
     `2. Preventive Maintenance: ${completedPm} completed / ${pm.length} plans`,
-    `3. Active Service Numbers: ${srv.length} contracts (${formatCurrency(mrrIdr)} MRR)`,
+    `3. Service Numbers: ${srv.length} contracts (total price ${formatCurrency(totalPriceIdr)})`,
   ].join("\n");
 
   const dispatch = await sendAlertEmail({

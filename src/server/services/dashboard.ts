@@ -1,4 +1,5 @@
 import { isCorrectiveDone } from "@/shared/constants";
+import { serviceStatus } from "@/shared/serviceRules";
 import { desc } from "drizzle-orm";
 import {
   businessPartners,
@@ -54,14 +55,15 @@ export async function getDashboard() {
   const approvedPocs = pocRows.filter((p) => p.status === "Approved").length;
 
 
-  const activeServices = srvRows.filter((s) => s.status === "Active").length;
+  // A service is in force until its End Date: both Active and Expiring Soon count (status follows the date).
+  const now = Date.now();
+  const inForce = srvRows.filter((s) => serviceStatus(s.endDate, now) !== "Expired");
+  const activeServices = inForce.length;
   const expiringServices = srvRows.filter((s) => {
-    const diffDays = (new Date(s.endDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+    const diffDays = (new Date(s.endDate).getTime() - now) / (1000 * 60 * 60 * 24);
     return diffDays <= 30 && diffDays >= 0;
   }).length;
-  const monthlyRecurringIdr = srvRows
-    .filter((s) => s.status !== "Expired" && s.status !== "Suspended")
-    .reduce((sum, s) => sum + s.monthlyFeeIdr, 0);
+  const activeServiceValueIdr = inForce.reduce((sum, s) => sum + s.priceIdr, 0);
 
   const totalOpsCompleted = resolvedCorrective + completedPm + approvedPocs;
   const totalOpsAll = cmRows.length + pmRows.length + pocRows.length;
@@ -128,7 +130,7 @@ export async function getDashboard() {
       approvedPocs,
       activeServices,
       expiringServices,
-      monthlyRecurringIdr,
+      activeServiceValueIdr,
       totalCustomers: custRows.length,
       totalPartners: partnerRows.length,
       totalProducts: productRows.length,
