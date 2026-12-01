@@ -129,9 +129,13 @@ export async function getReportSummary() {
     Low: cm.filter((x) => x.severity === "Low").length,
   };
 
+  // Visits are planned ahead for the whole contract, so compliance only looks at visits that are due
+  // (scheduled date passed) or already completed.
+  const nowMs = Date.now();
+  const duePm = pm.filter((p) => p.status === "Completed" || p.scheduledDate.getTime() <= nowMs);
   const pmCompliancePct =
-    pm.length > 0
-      ? Math.round((pm.filter((p) => p.status === "Completed" || p.status === "Verification").length / pm.length) * 100)
+    duePm.length > 0
+      ? Math.round((duePm.filter((p) => p.status === "Completed" || p.status === "Verification").length / duePm.length) * 100)
       : 100;
 
   const avgImpProgress =

@@ -1,16 +1,17 @@
-import { and, desc, eq, isNotNull, isNull, lte, notInArray } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray, type SQL } from "drizzle-orm";
 import {
   businessPartners,
   correctiveMaintenances,
   customers,
   db,
+  maintenanceRecords,
   products,
   serviceNumbers,
   users,
 } from "@/db";
-import { badRequest, definedFields, notFound, serialize } from "@/server/http";
+import { ApiError, badRequest, definedFields, notFound, serialize } from "@/server/http";
 import type { CorrectiveItem } from "@/shared/types";
-import { closeSchema, correctiveCreateSchema, reopenSchema, resolveSchema } from "@/shared/schemas";
+import { closeSchema, correctiveCreateSchema, correctiveUpdateSchema, reopenSchema, resolveSchema } from "@/shared/schemas";
 import { CM_CATEGORIES, CORRECTIVE_DONE_STAGES, isCorrectiveDone } from "@/shared/constants";
 import { defaultSlaDue, formatDuration } from "@/shared/sla";
 import { formatForEmail } from "@/lib/utils";
@@ -18,8 +19,6 @@ import type { z } from "zod";
 import { logActivity, notifyByEmail } from "./activities";
 import {
   checkCategory,
-  checkServiceBelongsToCustomer,
-  checkServiceCoversCorrective,
   customerContact,
   getCommentCounts,
   managerEmails,
@@ -32,7 +31,7 @@ import { getOpsPreferences } from "./settings";
 import { moveToRecycleBin } from "./recycleBin";
 
 type CreateInput = z.output<typeof correctiveCreateSchema>;
-type UpdateInput = Partial<CreateInput>;
+type UpdateInput = z.output<typeof correctiveUpdateSchema>;
 type CorrectiveRow = typeof correctiveMaintenances.$inferSelect;
 
 const ENTITY = "corrective" as const;
@@ -40,7 +39,7 @@ const DONE = [...CORRECTIVE_DONE_STAGES];
 
 // ---- Reads -----------------------------------------------------------------
 
-export async function listCorrective(): Promise<CorrectiveItem[]> {
+export async function listCorrective(where?: SQL): Promise<CorrectiveItem[]> {
   const [rows, commentMap] = await Promise.all([
     db
       .select({
@@ -61,6 +60,7 @@ export async function listCorrective(): Promise<CorrectiveItem[]> {
       .leftJoin(products, eq(correctiveMaintenances.productId, products.id))
       .leftJoin(serviceNumbers, eq(correctiveMaintenances.serviceNumberId, serviceNumbers.id))
       .leftJoin(users, eq(correctiveMaintenances.assigneeId, users.id))
+      .where(where)
       .orderBy(desc(correctiveMaintenances.createdAt)),
     getCommentCounts(ENTITY),
   ]);
@@ -83,15 +83,54 @@ function requireResolution(status: string | undefined, detail: string | null | u
   }
 }
 
+/** Ticket of tab `sequence` on a record, if logged. */
+async function ticketAt(recordId: number, sequence: number) {
+  const [row] = await db
+    .select()
+    .from(correctiveMaintenances)
+    .where(and(eq(correctiveMaintenances.recordId, recordId), eq(correctiveMaintenances.sequence, sequence)))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Corrective k can only be worked on once Corrective k-1 is resolved or closed. */
+async function assertUnlocked(recordId: number | null, sequence: number | null): Promise<void> {
+  if (!recordId || !sequence || sequence <= 1) return;
+  const previous = await ticketAt(recordId, sequence - 1);
+  if (!previous || !isCorrectiveDone(previous.status)) {
+    throw badRequest(`Corrective ${sequence} is locked until Corrective ${sequence - 1} is resolved or closed`);
+  }
+}
+
 
 
 // ---- Create / update / delete ---------------------------------------------------
 
+/**
+ * Log the ticket of tab `sequence` on a Corrective record. Customer, service and product come from the
+ * record's Service Number; the tab must be within the service's CM amount and unlocked.
+ */
 export async function createCorrective(d: CreateInput, actorId: number) {
   requireResolution(d.status, d.resolutionDetail);
   checkCategory(CM_CATEGORIES, d.category, d.subcategory);
-  await checkServiceBelongsToCustomer(d.serviceNumberId, d.customerId);
-  await checkServiceCoversCorrective(d.serviceNumberId);
+
+  const [found] = await db
+    .select({ record: maintenanceRecords, service: serviceNumbers })
+    .from(maintenanceRecords)
+    .innerJoin(serviceNumbers, eq(maintenanceRecords.serviceNumberId, serviceNumbers.id))
+    .where(and(eq(maintenanceRecords.id, d.recordId), eq(maintenanceRecords.kind, "corrective")))
+    .limit(1);
+  if (!found) throw badRequest("Corrective record not found");
+  const { record, service } = found;
+  const quota = service.cmCount ?? 0;
+  if (d.sequence > quota) {
+    throw badRequest(
+      `${service.serviceNumber} allows ${quota} corrective ticket${quota === 1 ? "" : "s"}. Raise the CM amount on the Service Number to log Corrective ${d.sequence}.`
+    );
+  }
+  const taken = await ticketAt(record.id, d.sequence);
+  if (taken) throw new ApiError(409, `Corrective ${d.sequence} is already logged (${taken.ticketCode})`);
+  await assertUnlocked(record.id, d.sequence);
 
   const now = new Date();
   const seq = await nextSequence(correctiveMaintenances.id);
@@ -113,13 +152,20 @@ export async function createCorrective(d: CreateInput, actorId: number) {
       dueDate: parseDateOrNull(d.dueDate) ?? defaultSlaDue(d.severity, now),
       resolvedAt: isCorrectiveDone(d.status) ? now : null,
       closedAt: d.status === "Closed" ? now : null,
-      customerId: d.customerId ?? null,
-      partnerId: d.partnerId ?? null,
-      serviceNumberId: d.serviceNumberId ?? null,
-      productId: d.productId ?? null,
-      assigneeId: d.assigneeId ?? actorId,
+      customerId: service.customerId,
+      partnerId: d.partnerId !== undefined ? d.partnerId : service.partnerId,
+      serviceNumberId: service.id,
+      productId: service.productId,
+      assigneeId: d.assigneeId ?? record.assigneeId ?? service.picUserId ?? actorId,
+      recordId: record.id,
+      sequence: d.sequence,
     })
-    .returning();
+    .returning()
+    .catch((err) => {
+      const e = err as { code?: string; cause?: { code?: string } };
+      if ((e?.code ?? e?.cause?.code) === "23505") throw new ApiError(409, `Corrective ${d.sequence} was just logged by someone else`);
+      throw err;
+    });
 
   const code = created.ticketCode;
   await logActivity({
@@ -127,8 +173,8 @@ export async function createCorrective(d: CreateInput, actorId: number) {
     entityId: created.id,
     type: "Update",
     category: "Ticket Logged",
-    subject: `${code} has been logged (${created.severity}, via ${created.source})`,
-    body: `${created.category} / ${created.subcategory}\n\n${created.description}`,
+    subject: `${code} has been logged as Corrective ${d.sequence} of ${record.recordCode} (${created.severity}, via ${created.source})`,
+    body: `${service.serviceNumber} · ${created.category} / ${created.subcategory}\n\n${created.description}`,
     actorId,
   });
   const assignee = await userContact(created.assigneeId);
@@ -147,19 +193,10 @@ export async function createCorrective(d: CreateInput, actorId: number) {
 
 export async function updateCorrective(id: number, d: UpdateInput, actorId: number) {
   const before = await getTicket(id);
+  await assertUnlocked(before.recordId, before.sequence);
   requireResolution(d.status, d.resolutionDetail ?? before.resolutionDetail);
   if (d.category !== undefined || d.subcategory !== undefined) {
     checkCategory(CM_CATEGORIES, d.category ?? before.category, d.subcategory ?? before.subcategory);
-  }
-  if (d.serviceNumberId !== undefined || d.customerId !== undefined) {
-    await checkServiceBelongsToCustomer(
-      d.serviceNumberId !== undefined ? d.serviceNumberId : before.serviceNumberId,
-      d.customerId !== undefined ? d.customerId : before.customerId
-    );
-  }
-  // Only a newly picked service is checked: old tickets keep working if their service later drops Corrective.
-  if (d.serviceNumberId !== undefined && d.serviceNumberId !== before.serviceNumberId) {
-    await checkServiceCoversCorrective(d.serviceNumberId);
   }
 
   const statusChanged = d.status !== undefined && d.status !== before.status;
@@ -175,10 +212,7 @@ export async function updateCorrective(id: number, d: UpdateInput, actorId: numb
       "source",
       "rootCause",
       "resolutionDetail",
-      "customerId",
       "partnerId",
-      "serviceNumberId",
-      "productId",
       "assigneeId",
     ] as const),
     ...(statusChanged && {
@@ -247,6 +281,16 @@ async function recordChanges(before: CorrectiveRow, after: CorrectiveRow, actorI
 
 /** Moves the record to the Recycle Bin (restorable for RECYCLE_BIN_DAYS). */
 export async function deleteCorrective(id: number, actorId: number | null = null): Promise<void> {
+  const ticket = await getTicket(id);
+  if (ticket.recordId && ticket.sequence) {
+    // Tabs stay in order: tickets are removed from the last one back.
+    const [later] = await db
+      .select({ sequence: correctiveMaintenances.sequence })
+      .from(correctiveMaintenances)
+      .where(and(eq(correctiveMaintenances.recordId, ticket.recordId), gt(correctiveMaintenances.sequence, ticket.sequence)))
+      .limit(1);
+    if (later) throw badRequest(`Delete Corrective ${later.sequence} first: tickets are removed from the last one back`);
+  }
   await moveToRecycleBin("corrective", id, actorId);
 }
 
@@ -254,6 +298,7 @@ export async function deleteCorrective(id: number, actorId: number | null = null
 
 export async function resolveCorrective(id: number, d: z.output<typeof resolveSchema>, actorId: number) {
   const before = await getTicket(id);
+  await assertUnlocked(before.recordId, before.sequence);
   if (isCorrectiveDone(before.status)) throw badRequest(`${before.ticketCode} is already ${before.status.toLowerCase()}`);
 
   // Check the customer can be notified before changing anything.
@@ -306,6 +351,7 @@ export async function resolveCorrective(id: number, d: z.output<typeof resolveSc
 
 export async function closeCorrective(id: number, d: z.output<typeof closeSchema>, actorId: number) {
   const before = await getTicket(id);
+  await assertUnlocked(before.recordId, before.sequence);
   if (before.status !== "Resolved") throw badRequest("Only resolved tickets can be closed (resolve it first)");
   const now = new Date();
   const [after] = await db
@@ -327,6 +373,7 @@ export async function closeCorrective(id: number, d: z.output<typeof closeSchema
 
 export async function reopenCorrective(id: number, d: z.output<typeof reopenSchema>, actorId: number) {
   const before = await getTicket(id);
+  await assertUnlocked(before.recordId, before.sequence);
   if (!isCorrectiveDone(before.status)) throw badRequest(`${before.ticketCode} is not resolved or closed`);
   const now = new Date();
   const [after] = await db

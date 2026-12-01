@@ -9,6 +9,7 @@ import { CORRECTIVE_DONE_STAGES, IMPL_DUE_SOON_DAYS, POC_DUE_SOON_DAYS } from "@
 import { deadlineInfo } from "@/shared/deadline";
 import { pmScheduleInfo } from "@/shared/pm";
 import { formatDuration, slaInfo } from "@/shared/sla";
+import { isCurrentVisit } from "./preventive";
 import type { NotificationItem, NotificationsResponse } from "@/shared/types";
 
 /** Same window the dashboard uses for "expiring" service contracts. */
@@ -27,6 +28,7 @@ async function correctiveItems(now: number): Promise<Ranked[]> {
       dueDate: correctiveMaintenances.dueDate,
       createdAt: correctiveMaintenances.createdAt,
       resolvedAt: correctiveMaintenances.resolvedAt,
+      recordId: correctiveMaintenances.recordId,
       customerName: customers.name,
     })
     .from(correctiveMaintenances)
@@ -43,7 +45,7 @@ async function correctiveItems(now: number): Promise<Ranked[]> {
       title: r.title,
       status: sla.state === "breached" ? `SLA ${sla.label.toLowerCase()}` : `SLA at risk · ${sla.label}`,
       customerName: r.customerName,
-      path: "/corrective",
+      path: r.recordId ? `/corrective/${r.recordId}` : "/corrective",
       recordId: r.id,
       sortAt: r.dueDate ? r.dueDate.getTime() : now,
     }];
@@ -59,11 +61,12 @@ async function preventiveItems(now: number): Promise<Ranked[]> {
       status: preventiveMaintenances.status,
       scheduledDate: preventiveMaintenances.scheduledDate,
       lastCompletedAt: preventiveMaintenances.lastCompletedAt,
+      recordId: preventiveMaintenances.recordId,
       customerName: customers.name,
     })
     .from(preventiveMaintenances)
     .leftJoin(customers, eq(preventiveMaintenances.customerId, customers.id))
-    .where(ne(preventiveMaintenances.status, "Completed"));
+    .where(and(ne(preventiveMaintenances.status, "Completed"), isCurrentVisit));
   return rows.flatMap((r) => {
     const s = pmScheduleInfo(r, now);
     if (s.state !== "overdue" && s.state !== "due-today" && s.state !== "due-soon") return [];
@@ -75,7 +78,7 @@ async function preventiveItems(now: number): Promise<Ranked[]> {
       title: r.title,
       status: `Visit ${s.label.charAt(0).toLowerCase()}${s.label.slice(1)}`,
       customerName: r.customerName,
-      path: "/preventive",
+      path: r.recordId ? `/preventive/${r.recordId}` : "/preventive",
       recordId: r.id,
       sortAt: r.scheduledDate.getTime(),
     }];

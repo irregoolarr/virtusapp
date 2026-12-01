@@ -12,6 +12,7 @@ import {
   users,
 } from "@/db";
 import { normalizeServiceTypes } from "@/shared/serviceRules";
+import { isCurrentVisit } from "./preventive";
 import type { LookupsData } from "@/shared/types";
 
 const count = sql<number>`count(*)::int`;
@@ -50,7 +51,8 @@ export async function getLookups(): Promise<LookupsData> {
         .orderBy(asc(users.name)),
       db.select({ id: roles.id, name: roles.name, slug: roles.slug }).from(roles).orderBy(asc(roles.id)),
       db.select({ count }).from(correctiveMaintenances).where(sql`${correctiveMaintenances.status} NOT IN ('Resolved', 'Closed')`),
-      db.select({ count }).from(preventiveMaintenances).where(sql`${preventiveMaintenances.status} != 'Completed'`),
+      // Only the visit that is up next on each record counts; later planned visits wait their turn.
+      db.select({ count }).from(preventiveMaintenances).where(sql`${preventiveMaintenances.status} != 'Completed' and ${isCurrentVisit}`),
       db.select({ count }).from(events).where(eq(events.status, "Scheduled")),
     ]);
 

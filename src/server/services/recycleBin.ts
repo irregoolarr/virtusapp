@@ -42,6 +42,7 @@ const TABLES: Record<string, { one: string; many: string; code?: string; title?:
   customers: { one: "customer", many: "customers", code: "code", title: "name", entity: "customer" },
   business_partners: { one: "business partner", many: "business partners", code: "code", title: "name" },
   service_numbers: { one: "service number", many: "service numbers", code: "service_number", title: "title" },
+  maintenance_records: { one: "maintenance record", many: "maintenance records", code: "record_code" },
   products: { one: "product", many: "products", code: "sku", title: "name" },
   events: { one: "event", many: "events", code: "event_code", title: "title" },
   email_alert_logs: { one: "email log", many: "email logs" },

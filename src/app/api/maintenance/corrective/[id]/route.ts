@@ -1,9 +1,9 @@
 import { idParam, parseBody, route } from "@/server/http";
 import { deleteCorrective, updateCorrective } from "@/server/services/corrective";
-import { correctiveCreateSchema } from "@/shared/schemas";
+import { correctiveUpdateSchema } from "@/shared/schemas";
 
 export const PATCH = route("maintenance:write", async ({ req, params, user }) => {
-  const input = await parseBody(req, correctiveCreateSchema.partial(), "Invalid update payload");
+  const input = await parseBody(req, correctiveUpdateSchema, "Invalid update payload");
   return { item: await updateCorrective(idParam(params), input, user.id) };
 });
 

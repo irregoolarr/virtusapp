@@ -5,12 +5,12 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 ## Included Capabilities
 
 - **Executive Dashboard**: Real-time KPI summary, weekly workload paired bar chart, radial SLA compliance gauge, active incidents, upcoming PM schedules, and alert dispatch stream.
-- **Corrective Maintenance**: Incident tracking (`Reported` -> `Diagnosing` -> `In Repair` -> `Resolved`) with severity levels, root cause analysis, resolution notes, SLA due dates, Board & Table views, and activity notes.
-- **Preventive Maintenance**: Recurring PM schedules (`Monthly`, `Quarterly`, `Semi-Annual`, `Annual`) with interactive inspection checklists.
+- **Corrective Maintenance**: One record per Service Number (created from it) with tabs **General Info | Corrective 1 … N** (N = the service's CM amount). Each tab is an incident (`Reported` -> `Diagnosing` -> `In Repair` -> `Resolved` -> `Closed`) with severity, SLA countdown, root cause, resolution and activity history; a tab opens once the one before it is resolved or closed.
+- **Preventive Maintenance**: One record per Service Number with tabs **General Info | Preventive 1 … N** (N = the PM amount): visits planned evenly over the contract, inspection checklists, completion reports; a visit opens once the one before it is completed.
 - **Implementation Status**: Project rollout tracking (`Kickoff` -> `Configuration` -> `UAT / Staging` -> `Go-Live`), completion percentage, milestones, and blocker tracking.
 - **POC Status**: Proof-of-concept funnel (`Scoping` -> `Active Trial` -> `Evaluation` -> `Approved`) with success criteria and evaluation scorecards.
 - **Customer & Business Partner Info**: Enterprise customer accounts, primary/escalation contacts, vendor/principal/integrator partners, and account managers.
-- **Service Number List**: Unique contract/circuit registry (`SRV-*`) with PID, customer, partner, product, assigned PIC and price. The Service Type (Installation / Maintenance → Preventive, Corrective) adds the service to the Implementation and Preventive menus automatically, and its status (Active → Expiring Soon → Expired) follows the End Date by itself. Expiry alerts and one-click reminder scheduling.
+- **Service Number List**: Unique contract/circuit registry (`SRV-*`) with PID, customer, partner, product, assigned PIC and a price breakdown (Installation + PM + CM = Total). The Service Type (Installation / Maintenance → Preventive, Corrective) creates the Implementation project and the Preventive / Corrective records automatically, and its status (Active → Expiring Soon → Expired) follows the End Date by itself. Expiry alerts and one-click reminder scheduling.
 - **Product & Solution Catalog**: Managed service SKUs, target SLAs, vendor mapping, pricing models, and active deployment counts.
 - **Event Management & Reporting**: Scheduled reminders (one-time or recurring `Daily`/`Weekly`/`Monthly`) with a background PostgreSQL worker (`src/instrumentation.ts`), live SMTP email alerting (`nodemailer`) + Sandbox Outbox audit log, CSV exports, and email digest dispatch.
 - **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) and live interactive Role-Based Access Control permission matrix.
@@ -300,39 +300,60 @@ cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot
 
 ## Service Numbers workflow
 
-- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Status, Price Service (IDR), SLA Tier, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC. Category and Site / Region were removed.
-- **Service Type** is Installation and/or Maintenance; Maintenance is Preventive, Corrective or both. At least one is required. What each one does when the service is saved:
+- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Price Service, Status, SLA Tier, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC.
+- **Service Type** is Installation and/or Maintenance; Maintenance is Preventive, Corrective or both. At least one is required.
+- **Price Service** is a breakdown; each part appears only while its type is ticked, and the **Total** is calculated (any total sent by a client is ignored):
+
+  | Part | Input |
+  |---|---|
+  | Installation | Total Price Install |
+  | Maintenance = PM + CM | **PM Price** + **Amount of PM** (visits) · **CM Price** + **Amount of CM** (tickets) |
+  | **Total** | Installation + Maintenance |
+
+  The amounts (1–60) set how many tabs the service's Preventive / Corrective records get. They can't go below what is already in use (a logged ticket, or a visit that is under way or done).
+- **What each type does when the service is saved:**
 
   | Ticked | Result |
   |---|---|
   | **Installation** | A new **Implementation** project (Kickoff, standard milestones) is added, led by the PIC. Its go-live target is the service's Start Date when that is still ahead. |
-  | **Preventive** | The first **Preventive** visit (quarterly, standard checklist) is scheduled for the PIC: one quarter after the Start Date, or the next quarterly date if the service already runs, at 09:00 WIB. |
-  | **Corrective** | No ticket is created (a ticket is an incident with an SLA clock). Instead the **Corrective** form only offers services that include Corrective, and the API refuses a ticket on a service that doesn't. Services saved before types existed stay open to every menu. |
+  | **Preventive** | The service's **Preventive record** (`PMR-…`) is created with its PM-amount visits planned evenly over the (remaining) contract — each in the middle of its period, at 09:00 WIB — for the PIC. Changing the PM amount later adds visits, or moves untouched trailing ones to the Recycle Bin. |
+  | **Corrective** | The service's **Corrective record** (`CMR-…`) is created with CM-amount empty tabs. A tab becomes a ticket only when someone logs it, which is when its SLA clock and alerts start. |
 
-  Customer, Partner, Product and PIC are copied to the new record; the owner gets the usual assignment email. Only types that were **newly ticked** are assigned, and a menu that already has a record for the service is left alone, so saving again never duplicates. Unticking a type or deleting the service never deletes records already created. An expired contract adds nothing. This runs whatever other permissions the person saving the service has.
+  Customer, Partner, Product and PIC come from the service. Only types that were **newly ticked** are assigned, and a menu that already has a record for the service is left alone, so saving again never duplicates. Unticking a type keeps its record and history. Deleting the service moves it with its records, tickets and visits to the Recycle Bin. An expired contract adds nothing. This runs whatever other permissions the person saving the service has.
 - **Status is automatic** and cannot be edited: **Active** when the service is created, **Expiring Soon** once 3 months or less are left to the End Date, **Expired** when the End Date is reached. The list works it out live, and the scheduler also keeps the stored value in step.
-- **Existing databases:** this release removes two columns and adds two, so `pnpm db:push` asks questions once (back up first, see *Deploying updates*): for `pid` and for `service_types` pick **create column** (the default; never "rename"), then confirm **Yes, I want to remove 2 columns** (Category and Site / Region). Existing prices, statuses and Recycle Bin entries keep working; old services show no Service Type until edited.
+
+## Corrective & Preventive records
+
+Both menus list **one record per Service Number**; there is no New button — records come from Service Numbers. Opening a record shows a **full page** (no pop-up window) with tabs:
+
+```
+General Info | Corrective 1 | Corrective 2 | Corrective 3 | Corrective 4        (Preventive 1 … N on a Preventive record)
+```
+
+- **General Info** explains where the record comes from: its Service Number (linked), PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes.
+- **Tabs unlock in order:** Corrective *k* can be logged or edited only once Corrective *k-1* is **Resolved or Closed**; Preventive *k* only once Preventive *k-1* is **Completed**. Locked tabs are greyed out, and the API refuses edits and actions on them too. Reopening a ticket locks the tabs after it again until it is resolved.
+- Links (`/corrective/<id>?tab=2`) and the notification bell open the right tab.
 
 ## Corrective Maintenance workflow
 
-- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolve** (resolution detail required, optional email to the customer contact) → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target.
+- **Logging:** fill an open Corrective tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and save; customer, service and product come from the record. Tickets are deleted from the last one back, so tabs stay in order.
+- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolve** (resolution detail required, optional email to the customer contact) → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target. These actions open inline on the tab.
 - **Category / subcategory and source** (Phone, Email, Portal, WhatsApp, Monitoring Alert, Walk-in) on every ticket; Reports shows incidents by category and the SLA-met rate.
-- **SLA:** target defaults from priority (Critical 4h, High 8h, Medium 24h, Low 72h) and can be changed per ticket. The list shows a live countdown (on track / at risk / breached).
+- **SLA:** target defaults from priority (Critical 4h, High 8h, Medium 24h, Low 72h) and can be changed per ticket. The list and the tab show a live countdown (on track / at risk / breached).
   - A Critical ticket open longer than **Critical Escalation (Minutes)** in **Settings** emails all Super Admins and Service Managers once.
   - A ticket past its SLA target emails the owner and managers once.
   - These checks run with the reminder scheduler (local), the cron endpoint, **Run Due Reminders**, and automatically when the Dashboard or Corrective list is opened (at most once a minute).
-- **Service number** list is filtered by the selected customer and by Service Type (only services that include Corrective are offered); the API rejects a service that belongs to another customer or doesn't include Corrective.
 - Every change, email and file is recorded in the ticket's **Activity History**.
-- Record codes (CM-2026-001…) come from the database sequence, so they are unique and never reused after a delete.
+- Codes (CMR-2026-001 for records, CM-2026-001 for tickets) come from the database sequence, so they are unique and never reused after a delete.
 
 > **Database tooling note:** PostgreSQL 18 needs `drizzle-kit` ≥ 0.31 (older versions try to drop PG18's named NOT NULL constraints on `db:push`).
 
 ## Preventive Maintenance workflow
 
-- **Visits** have a category and item type (Firewall, UPS, Backup Verification, …). New plans get that type's **standard checklist** pre-filled (editable).
-- **Lifecycle:** Scheduled → In Progress → Verification → **Complete** (findings & actions required; warns about unticked checklist steps; optional PM report email to the customer; optionally **schedules the next visit** from the frequency — Monthly +1, Quarterly +3, Semi-Annual +6, Annual +12 months, same day, checklist reset). Completed visits are not reopened — a problem found later is a new visit or a Corrective ticket; the completion report stays editable.
-- **Schedule tracking:** the list shows *Due in …*, *Due today*, *Overdue …*, *Done on time / late*. The engineer gets a reminder email 24 hours before the visit, and the engineer plus managers get an overdue alert once the scheduled day has passed (each sent once per date; rescheduling re-arms them).
-- Same as Corrective: service list filtered by customer, attachments with preview, Activity History, centered window, ESC / unsaved-changes prompt.
+- **Visits** are planned from the Service Number (see above); their date, scope, category and item type (Firewall, UPS, Backup Verification, …), checklist and engineer can be changed once the visit is open. Planned visits are not deleted one by one — change the PM amount instead.
+- **Lifecycle:** Scheduled → In Progress → Verification → **Complete** (findings & actions required; warns about unticked checklist steps; optional PM report email to the customer). Completing a visit opens the next one. Completed visits are not reopened — a problem found later is a Corrective ticket; the completion report stays editable.
+- **Schedule tracking:** the list and the tab show *Due in …*, *Due today*, *Overdue …*, *Done on time / late*. Only the visit that is up next on each record is active: its engineer gets a reminder 24 hours before, and the engineer plus managers get an overdue alert once the day has passed (each once per date; rescheduling re-arms them). Later visits wait their turn — no reminders, not in the sidebar count or the bell. PM compliance in Reports counts visits that are due.
+- Attachments with preview and Activity History on every visit.
 
 ## Implementations & POC workflow
 

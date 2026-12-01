@@ -38,3 +38,25 @@ export function pmScheduleInfo(
     ? { state: "due-soon", label: `Due in ${formatDuration(minutesLeft)}` }
     : { state: "upcoming", label: `Due in ${formatDuration(minutesLeft)}` };
 }
+
+/**
+ * Ids of the visits that are up next: on each Preventive record the lowest visit not yet completed
+ * (later ones wait their turn), plus open visits that belong to no record. Same rule as the server's
+ * `isCurrentVisit` SQL condition.
+ */
+export function currentVisitIds(visits: Array<{ id: number; recordId: number | null; sequence: number | null; status: string }>): Set<number> {
+  const ids = new Set<number>();
+  const lowest = new Map<number, { id: number; sequence: number }>();
+  for (const v of visits) {
+    if (v.status === "Completed") continue;
+    if (v.recordId === null) {
+      ids.add(v.id);
+      continue;
+    }
+    const sequence = v.sequence ?? 0;
+    const best = lowest.get(v.recordId);
+    if (!best || sequence < best.sequence) lowest.set(v.recordId, { id: v.id, sequence });
+  }
+  for (const v of lowest.values()) ids.add(v.id);
+  return ids;
+}

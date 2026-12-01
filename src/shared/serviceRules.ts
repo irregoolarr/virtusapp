@@ -1,8 +1,7 @@
 // Service-number rules shared by the UI and the server: the status that follows the End Date,
-// how the Service Type choices are stored and described, and when the first Preventive visit falls.
+// how the Service Type choices are stored and described, the price breakdown, and when Preventive visits fall.
 import {
   MAINTENANCE_TYPES,
-  PM_FREQUENCY_MONTHS,
   SERVICE_EXPIRING_MONTHS,
   SERVICE_TYPES,
   type ServiceStatus,
@@ -84,22 +83,33 @@ export function serviceTypeSummary(types: readonly string[] | null | undefined):
     .join(" + ");
 }
 
-/** A new Preventive visit never lands sooner than this, so it doesn't alert the engineer the moment it is created. */
-const FIRST_VISIT_MIN_LEAD_DAYS = 2;
+/** Price Service breakdown: each part only counts while its type is ticked. Total = Installation + Maintenance (PM + CM). */
+export function servicePrice(p: {
+  serviceTypes: readonly string[] | null | undefined;
+  installPriceIdr?: number | null;
+  pmPriceIdr?: number | null;
+  cmPriceIdr?: number | null;
+}): { install: number; pm: number; cm: number; maintenance: number; total: number } {
+  const t = normalizeServiceTypes(p.serviceTypes);
+  const install = t.includes("Installation") ? Number(p.installPriceIdr) || 0 : 0;
+  const pm = t.includes("Preventive") ? Number(p.pmPriceIdr) || 0 : 0;
+  const cm = t.includes("Corrective") ? Number(p.cmPriceIdr) || 0 : 0;
+  return { install, pm, cm, maintenance: pm + cm, total: install + pm + cm };
+}
 
 /**
- * First Preventive visit for a service: one quarter after it starts, then every quarter — the first of
- * those dates at least a couple of days ahead — at 09:00 WIB. A service that starts next year gets its
- * first visit three months after it goes live; one that is already running gets its next quarterly visit.
+ * `n` Preventive visit dates spread evenly over `from` → `end`: visit k falls in the middle of the
+ * k-th of n equal periods (4 visits in a year ≈ mid-Feb, mid-May, mid-Aug, mid-Nov), at 09:00 WIB.
+ * Using the middle keeps visits off the contract's first and last day.
  */
-export function firstPreventiveVisit(start: Date | string | number, now: Date | number = Date.now()): Date {
-  const earliest = new Date(now).getTime() + FIRST_VISIT_MIN_LEAD_DAYS * 86_400_000;
-  for (let n = 1; n <= 400; n++) {
-    const visit = addMonthsUtc(new Date(start), n * PM_FREQUENCY_MONTHS.Quarterly);
-    if (visit.getTime() >= earliest) {
-      visit.setUTCHours(2, 0, 0, 0); // 09:00 WIB
-      return visit;
-    }
+export function spreadVisitDates(from: Date | string | number, end: Date | string | number, n: number): Date[] {
+  const a = new Date(from).getTime();
+  const b = Math.max(new Date(end).getTime(), a);
+  const dates: Date[] = [];
+  for (let k = 1; k <= n; k++) {
+    const d = new Date(a + ((b - a) * (k - 0.5)) / n);
+    d.setUTCHours(2, 0, 0, 0); // 09:00 WIB
+    dates.push(d);
   }
-  return new Date(earliest);
+  return dates;
 }

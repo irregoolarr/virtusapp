@@ -1,0 +1,210 @@
+// Corrective / Preventive records: one per Service Number and kind, created from the service
+// (serviceAssignments.ts). A record page shows General Info (the Service Number it belongs to) and a
+// tab per ticket / visit — Corrective 1..N, Preventive 1..N, where N is the CM / PM amount on the
+// service. A tab is locked until the one before it is finished (Resolved / Closed, or Completed).
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import {
+  businessPartners,
+  correctiveMaintenances,
+  customers,
+  db,
+  maintenanceRecords,
+  preventiveMaintenances,
+  products,
+  serviceNumbers,
+  users,
+} from "@/db";
+import { badRequest, notFound, serialize } from "@/server/http";
+import { MAINTENANCE_RECORD_PREFIX, isCorrectiveDone, type MaintenanceKind, type ServiceType } from "@/shared/constants";
+import { maintenanceRecordUpdateSchema } from "@/shared/schemas";
+import type {
+  CorrectiveItem,
+  CorrectiveRecordDetail,
+  CorrectiveRecordItem,
+  MaintenanceRecordBase,
+  MaintenanceSlot,
+  PreventiveItem,
+  PreventiveRecordDetail,
+  PreventiveRecordItem,
+} from "@/shared/types";
+import type { z } from "zod";
+import { nextFormattedCode, nextSequence } from "./common";
+import { listCorrective } from "./corrective";
+import { listPreventive } from "./preventive";
+import { presentService, type ServiceRow } from "./serviceView";
+
+export type RecordRow = typeof maintenanceRecords.$inferSelect;
+
+const servicePic = alias(users, "service_pic");
+const recordAssignee = alias(users, "record_assignee");
+
+const ticketDone = (t: { status: string }) => isCorrectiveDone(t.status);
+const visitDone = (v: { status: string }) => v.status === "Completed";
+
+async function recordBases(where: SQL | undefined): Promise<MaintenanceRecordBase[]> {
+  const rows = await db
+    .select({
+      record: maintenanceRecords,
+      service: serviceNumbers,
+      customerName: customers.name,
+      customerEmail: customers.contactEmail,
+      partnerName: businessPartners.name,
+      productName: products.name,
+      picName: servicePic.name,
+      picAvatarColor: servicePic.avatarColor,
+      assigneeName: recordAssignee.name,
+    })
+    .from(maintenanceRecords)
+    .innerJoin(serviceNumbers, eq(maintenanceRecords.serviceNumberId, serviceNumbers.id))
+    .leftJoin(customers, eq(serviceNumbers.customerId, customers.id))
+    .leftJoin(businessPartners, eq(serviceNumbers.partnerId, businessPartners.id))
+    .leftJoin(products, eq(serviceNumbers.productId, products.id))
+    .leftJoin(servicePic, eq(serviceNumbers.picUserId, servicePic.id))
+    .leftJoin(recordAssignee, eq(maintenanceRecords.assigneeId, recordAssignee.id))
+    .where(where)
+    .orderBy(desc(maintenanceRecords.createdAt));
+  return rows.map(({ record, service, assigneeName, ...refs }) =>
+    serialize({
+      ...record,
+      kind: record.kind as MaintenanceKind,
+      assigneeName,
+      quota: (record.kind === "corrective" ? service.cmCount : service.pmCount) ?? 0,
+      service: { ...presentService(service), ...refs },
+    })
+  );
+}
+
+async function recordBase(id: number, kind: MaintenanceKind): Promise<MaintenanceRecordBase> {
+  const [base] = await recordBases(and(eq(maintenanceRecords.id, id), eq(maintenanceRecords.kind, kind)));
+  if (!base) throw notFound(`${kind === "corrective" ? "Corrective" : "Preventive"} record not found`);
+  return base;
+}
+
+/** How far a record has got: items logged, items finished, and the one being worked on now. */
+function progress<T extends { sequence: number | null }>(items: T[], done: (t: T) => boolean) {
+  const ordered = [...items].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  return { used: items.length, done: items.filter(done).length, current: ordered.find((t) => !done(t)) ?? null };
+}
+
+/** Tabs 1..N (N = the amount on the service, or more if items exist beyond it); tab k waits for tab k-1. */
+function slots<T extends { sequence: number | null }>(quota: number, items: T[], done: (t: T) => boolean): MaintenanceSlot<T>[] {
+  const bySequence = new Map<number, T>();
+  for (const item of items) if (item.sequence) bySequence.set(item.sequence, item);
+  const last = Math.max(quota, 0, ...bySequence.keys());
+  return Array.from({ length: last }, (_, i) => {
+    const sequence = i + 1;
+    const previous = bySequence.get(sequence - 1);
+    return { sequence, item: bySequence.get(sequence) ?? null, locked: sequence > 1 && !(previous && done(previous)) };
+  });
+}
+
+function groupByRecord<T extends { recordId: number | null }>(items: T[]): Map<number, T[]> {
+  const map = new Map<number, T[]>();
+  for (const item of items) {
+    if (item.recordId === null) continue;
+    map.set(item.recordId, [...(map.get(item.recordId) ?? []), item]);
+  }
+  return map;
+}
+
+// ---- Reads ----------------------------------------------------------------------
+
+export async function listCorrectiveRecords(): Promise<CorrectiveRecordItem[]> {
+  const [bases, tickets] = await Promise.all([
+    recordBases(eq(maintenanceRecords.kind, "corrective")),
+    listCorrective(sql`${correctiveMaintenances.recordId} is not null`),
+  ]);
+  const byRecord = groupByRecord(tickets);
+  return bases.map((base) => ({ ...base, ...progress(byRecord.get(base.id) ?? [], ticketDone) }));
+}
+
+export async function listPreventiveRecords(): Promise<PreventiveRecordItem[]> {
+  const [bases, visits] = await Promise.all([
+    recordBases(eq(maintenanceRecords.kind, "preventive")),
+    listPreventive(sql`${preventiveMaintenances.recordId} is not null`),
+  ]);
+  const byRecord = groupByRecord(visits);
+  return bases.map((base) => ({ ...base, ...progress(byRecord.get(base.id) ?? [], visitDone) }));
+}
+
+export async function getCorrectiveRecord(id: number): Promise<CorrectiveRecordDetail> {
+  const base = await recordBase(id, "corrective");
+  const tickets: CorrectiveItem[] = await listCorrective(eq(correctiveMaintenances.recordId, id));
+  return { record: { ...base, ...progress(tickets, ticketDone) }, slots: slots(base.quota, tickets, ticketDone) };
+}
+
+export async function getPreventiveRecord(id: number): Promise<PreventiveRecordDetail> {
+  const base = await recordBase(id, "preventive");
+  const visits: PreventiveItem[] = await listPreventive(eq(preventiveMaintenances.recordId, id));
+  return { record: { ...base, ...progress(visits, visitDone) }, slots: slots(base.quota, visits, visitDone) };
+}
+
+// ---- General Info -------------------------------------------------------------------
+
+export async function updateRecord(kind: MaintenanceKind, id: number, d: z.output<typeof maintenanceRecordUpdateSchema>) {
+  const [updated] = await db
+    .update(maintenanceRecords)
+    .set({
+      updatedAt: new Date(),
+      ...(d.assigneeId !== undefined && { assigneeId: d.assigneeId }),
+      ...(d.notes !== undefined && { notes: d.notes?.trim() || null }),
+    })
+    .where(and(eq(maintenanceRecords.id, id), eq(maintenanceRecords.kind, kind)))
+    .returning();
+  if (!updated) throw notFound();
+  return kind === "corrective" ? getCorrectiveRecord(id) : getPreventiveRecord(id);
+}
+
+// ---- Created from the Service Number --------------------------------------------------
+
+/** The service's record of this kind, creating it the first time (default engineer = the service PIC). */
+export async function ensureRecord(kind: MaintenanceKind, service: ServiceRow): Promise<{ record: RecordRow; created: boolean }> {
+  const [existing] = await db
+    .select()
+    .from(maintenanceRecords)
+    .where(and(eq(maintenanceRecords.serviceNumberId, service.id), eq(maintenanceRecords.kind, kind)))
+    .limit(1);
+  if (existing) return { record: existing, created: false };
+  const seq = await nextSequence(maintenanceRecords.id);
+  const [record] = await db
+    .insert(maintenanceRecords)
+    .values({
+      id: seq,
+      recordCode: nextFormattedCode(MAINTENANCE_RECORD_PREFIX[kind], seq),
+      kind,
+      serviceNumberId: service.id,
+      assigneeId: service.picUserId,
+    })
+    .returning();
+  return { record, created: true };
+}
+
+/**
+ * The PM / CM amount on a service can't drop below what its records already use: a logged
+ * Corrective ticket, or a Preventive visit that is under way or done, keeps its tab.
+ * (Unticking the type itself is allowed: the record and its history stay.)
+ */
+export async function checkAmountsAgainstRecords(serviceId: number, types: readonly ServiceType[], pmCount: number, cmCount: number): Promise<void> {
+  if (types.includes("Corrective")) {
+    const [{ used }] = await db
+      .select({ used: sql<number>`coalesce(max(${correctiveMaintenances.sequence}), 0)::int` })
+      .from(correctiveMaintenances)
+      .innerJoin(maintenanceRecords, eq(correctiveMaintenances.recordId, maintenanceRecords.id))
+      .where(eq(maintenanceRecords.serviceNumberId, serviceId));
+    if (used > cmCount) throw badRequest(`Corrective ${used} is already logged, so the CM amount can't be lower than ${used}`);
+  }
+  if (types.includes("Preventive")) {
+    const [{ used }] = await db
+      .select({ used: sql<number>`coalesce(max(${preventiveMaintenances.sequence}), 0)::int` })
+      .from(preventiveMaintenances)
+      .innerJoin(maintenanceRecords, eq(preventiveMaintenances.recordId, maintenanceRecords.id))
+      .where(
+        and(
+          eq(maintenanceRecords.serviceNumberId, serviceId),
+          sql`(${preventiveMaintenances.status} <> 'Scheduled' or ${preventiveMaintenances.lastCompletedAt} is not null)`
+        )
+      );
+    if (used > pmCount) throw badRequest(`Preventive ${used} is already under way, so the PM amount can't be lower than ${used}`);
+  }
+}

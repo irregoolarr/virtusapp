@@ -5,7 +5,7 @@
 // Services return `Wire<...>` values (Dates become ISO strings, exactly as JSON
 // sends them), so a drift between the API and these types fails to compile.
 import type * as db from "@/db/schema";
-import type { ServiceStatus, ServiceType } from "./constants";
+import type { MaintenanceKind, ServiceStatus, ServiceType } from "./constants";
 
 /** JSON wire form of a value: Date fields become ISO strings. */
 export type Wire<T> = T extends Date
@@ -89,11 +89,13 @@ export type CustomerItem = CustomerRecord &
 
 export type PartnerItem = PartnerRecord;
 
-/** A service number as the API returns it: types are never null, and status always follows the End Date. */
-export type ServiceView = Omit<ServiceRecord, "serviceTypes" | "status"> & {
+type PriceFields = "installPriceIdr" | "pmPriceIdr" | "pmCount" | "cmPriceIdr" | "cmCount";
+
+/** A service number as the API returns it: types never null, status follows the End Date, breakdown fields are numbers. */
+export type ServiceView = Omit<ServiceRecord, "serviceTypes" | "status" | PriceFields> & {
   serviceTypes: ServiceType[];
   status: ServiceStatus;
-};
+} & Record<PriceFields, number>;
 
 export type ServiceItem = ServiceView & {
   customerName: string | null;
@@ -106,9 +108,58 @@ export type ServiceItem = ServiceView & {
 
 /** Where a saved service number was automatically added (Installation → Implementation, Preventive → Preventive). */
 export interface ServiceAssignment {
-  menu: "Implementation" | "Preventive";
-  /** Code of the record that was created, e.g. "IMP-2026-004". */
+  menu: "Implementation" | "Preventive" | "Corrective";
+  /** Code of the record that was created, e.g. "IMP-2026-004", "PMR-2026-002 (4 visits)". */
   code: string;
+}
+
+/** A Corrective or Preventive record with the Service Number it belongs to (its "General Info"). */
+export interface MaintenanceRecordBase {
+  id: number;
+  recordCode: string;
+  kind: MaintenanceKind;
+  serviceNumberId: number;
+  assigneeId: number | null;
+  assigneeName: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Tabs the service allows: its CM amount (Corrective) or PM amount (Preventive). */
+  quota: number;
+  service: ServiceItem;
+}
+
+export type CorrectiveRecordItem = MaintenanceRecordBase & {
+  /** Tickets logged so far, and how many of them are Resolved / Closed. */
+  used: number;
+  done: number;
+  /** The open ticket being worked on (lowest tab not yet finished), if any. */
+  current: CorrectiveItem | null;
+};
+
+export type PreventiveRecordItem = MaintenanceRecordBase & {
+  /** Planned visits, and how many are Completed. */
+  used: number;
+  done: number;
+  /** The visit that is up next (lowest tab not yet completed), if any. */
+  current: PreventiveItem | null;
+};
+
+/** One tab: its ticket / visit (null = not logged yet) and whether it is locked behind the previous tab. */
+export interface MaintenanceSlot<T> {
+  sequence: number;
+  item: T | null;
+  locked: boolean;
+}
+
+export interface CorrectiveRecordDetail {
+  record: CorrectiveRecordItem;
+  slots: MaintenanceSlot<CorrectiveItem>[];
+}
+
+export interface PreventiveRecordDetail {
+  record: PreventiveRecordItem;
+  slots: MaintenanceSlot<PreventiveItem>[];
 }
 
 /** Response of creating / updating a service number. */
@@ -198,7 +249,7 @@ export interface NotificationItem {
   /** Countdown label, e.g. "Breached 2h ago", "Due today", "Contract ends in 12d". */
   status: string;
   customerName: string | null;
-  /** Page path that opens the record: `${path}?open=${recordId}`. */
+  /** Page that opens the record: `${path}?open=${recordId}` (for Corrective / Preventive, the record page and the ticket / visit id). */
   path: string;
   recordId: number;
 }

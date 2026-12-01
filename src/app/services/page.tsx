@@ -12,8 +12,8 @@ import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { SERVICE_STATUSES, SLA_TIERS, type ServiceType } from "@/shared/constants";
-import { choiceFromTypes, serviceStatus, serviceTypeSummary, typeChoiceProblem, typesFromChoice } from "@/shared/serviceRules";
+import { MAINTENANCE_MAX_SLOTS, SERVICE_STATUSES, SLA_TIERS, type ServiceType } from "@/shared/constants";
+import { choiceFromTypes, servicePrice, serviceStatus, serviceTypeSummary, typeChoiceProblem, typesFromChoice } from "@/shared/serviceRules";
 import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
 import { useOpenFromLink } from "@/components/useOpenFromLink";
 
@@ -32,7 +32,12 @@ const emptyForm = {
   preventive: false,
   corrective: false,
   slaTier: "24x7 Platinum",
-  priceIdr: 0,
+  // Price Service breakdown (each part shows only while its type is ticked); the total is calculated.
+  installPriceIdr: 0,
+  pmPriceIdr: 0,
+  pmCount: 4,
+  cmPriceIdr: 0,
+  cmCount: 4,
   startDate: "",
   endDate: "",
   customerId: "",
@@ -146,7 +151,11 @@ export default function ServicesPage() {
       title: row.title,
       ...choiceFromTypes(row.serviceTypes),
       slaTier: row.slaTier,
-      priceIdr: row.priceIdr,
+      installPriceIdr: row.installPriceIdr,
+      pmPriceIdr: row.pmPriceIdr,
+      pmCount: row.pmCount || 4,
+      cmPriceIdr: row.cmPriceIdr,
+      cmCount: row.cmCount || 4,
       startDate: toDateInput(row.startDate),
       endDate: toDateInput(row.endDate),
       customerId: String(row.customerId),
@@ -164,6 +173,10 @@ export default function ServicesPage() {
   const problem = typeChoiceProblem(form);
   /** What the status will be once saved: it only depends on the End Date. */
   const formStatus = form.endDate ? serviceStatus(form.endDate, now) : "Active";
+  /** Live total of the breakdown, exactly as the server will store it. */
+  const formPrice = servicePrice({ serviceTypes: typesFromChoice(form), ...form });
+  const showPm = form.maintenance && form.preventive;
+  const showCm = form.maintenance && form.corrective;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,7 +192,11 @@ export default function ServicesPage() {
         title: form.title,
         serviceTypes: typesFromChoice(form),
         slaTier: form.slaTier,
-        priceIdr: Number(form.priceIdr) || 0,
+        installPriceIdr: Number(form.installPriceIdr) || 0,
+        pmPriceIdr: Number(form.pmPriceIdr) || 0,
+        pmCount: Number(form.pmCount) || 0,
+        cmPriceIdr: Number(form.cmPriceIdr) || 0,
+        cmCount: Number(form.cmCount) || 0,
         startDate: form.startDate,
         endDate: form.endDate,
         customerId: Number(form.customerId),
@@ -331,6 +348,16 @@ export default function ServicesPage() {
                   ["Service Type", serviceTypeSummary(r.serviceTypes)],
                   ["Product & Solution", r.productName],
                   ["SLA Tier", r.slaTier],
+                  [
+                    "Price Breakdown",
+                    [
+                      r.serviceTypes.includes("Installation") && `Installation ${formatCurrency(r.installPriceIdr)}`,
+                      r.serviceTypes.includes("Preventive") && `PM ${formatCurrency(r.pmPriceIdr)} (${r.pmCount} visits)`,
+                      r.serviceTypes.includes("Corrective") && `CM ${formatCurrency(r.cmPriceIdr)} (${r.cmCount} tickets)`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  ],
                   ["Contract", `${formatDate(r.startDate)} – ${formatDate(r.endDate)}`],
                   ["Days Remaining", d > 0 ? String(d) : "Expired"],
                   ["Notes", r.notes],
@@ -465,22 +492,83 @@ export default function ServicesPage() {
             )}
           </fieldset>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <fieldset className="space-y-1.5">
+            <legend className="text-[12px] font-medium text-[#4B5563]">Price Service</legend>
+            <div className="rounded-sm border border-[#C9D0D7] px-3.5 py-3 space-y-3">
+              {!form.installation && !showPm && !showCm && (
+                <p className="text-[12.5px] text-[#6B7280]">Tick a Service Type above to enter its price.</p>
+              )}
+              {form.installation && (
+                <FieldLabel label="Installation: Total Price Install (IDR)">
+                  <input type="number" min={0} value={form.installPriceIdr} onChange={(e) => set("installPriceIdr", Number(e.target.value))} className={inputClass} />
+                </FieldLabel>
+              )}
+              {showPm && (
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-3">
+                  <FieldLabel label="PM Price (IDR)">
+                    <input type="number" min={0} value={form.pmPriceIdr} onChange={(e) => set("pmPriceIdr", Number(e.target.value))} className={inputClass} />
+                  </FieldLabel>
+                  <FieldLabel label="Amount of PM (visits)" required>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={MAINTENANCE_MAX_SLOTS}
+                      value={form.pmCount}
+                      onChange={(e) => set("pmCount", Number(e.target.value))}
+                      className={inputClass}
+                    />
+                  </FieldLabel>
+                </div>
+              )}
+              {showCm && (
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-3">
+                  <FieldLabel label="CM Price (IDR)">
+                    <input type="number" min={0} value={form.cmPriceIdr} onChange={(e) => set("cmPriceIdr", Number(e.target.value))} className={inputClass} />
+                  </FieldLabel>
+                  <FieldLabel label="Amount of CM (tickets)" required>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={MAINTENANCE_MAX_SLOTS}
+                      value={form.cmCount}
+                      onChange={(e) => set("cmCount", Number(e.target.value))}
+                      className={inputClass}
+                    />
+                  </FieldLabel>
+                </div>
+              )}
+              {(showPm || showCm) && (
+                <p className="text-[12px] text-[#6B7280]">
+                  The amounts set the tabs on this service&apos;s records:
+                  {showPm && ` Preventive 1–${form.pmCount || 0} (visits spread over the contract)`}
+                  {showPm && showCm && ";"}
+                  {showCm && ` Corrective 1–${form.cmCount || 0}`}.
+                </p>
+              )}
+              <dl className="border-t border-[#E9ECEF] pt-2.5 space-y-1 text-[13px]">
+                {form.maintenance && (
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#4B5563]">Maintenance (PM + CM)</dt>
+                    <dd className="tabular-nums">{formatCurrency(formPrice.maintenance)}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-4 font-semibold text-[#2B3036]">
+                  <dt>Total Price Service</dt>
+                  <dd className="tabular-nums">{formatCurrency(formPrice.total)}</dd>
+                </div>
+              </dl>
+            </div>
+          </fieldset>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <span className="text-[12px] font-medium text-[#4B5563]">Status</span>
               <div className="flex min-h-[36px] items-center">
                 <Pill tone={STATUS_TONE[formStatus]}>{formStatus}</Pill>
               </div>
             </div>
-            <FieldLabel label="Price Service (IDR)">
-              <input
-                type="number"
-                min={0}
-                value={form.priceIdr}
-                onChange={(e) => set("priceIdr", Number(e.target.value))}
-                className={inputClass}
-              />
-            </FieldLabel>
             <FieldLabel label="SLA Tier">
               <select value={form.slaTier} onChange={(e) => set("slaTier", e.target.value)} className={inputClass}>
                 {SLA_TIERS.map((t) => (

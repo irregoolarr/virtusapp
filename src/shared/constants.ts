@@ -57,6 +57,16 @@ export const SERVICE_TYPES = ["Installation", "Preventive", "Corrective"] as con
 export type ServiceType = (typeof SERVICE_TYPES)[number];
 export const MAINTENANCE_TYPES = ["Preventive", "Corrective"] as const satisfies readonly ServiceType[];
 
+/**
+ * Corrective / Preventive records: one per Service Number, created from it. A record has a tab per
+ * CM / PM (the amount on the service); each tab unlocks when the one before it is finished.
+ */
+export const MAINTENANCE_KINDS = ["corrective", "preventive"] as const;
+export type MaintenanceKind = (typeof MAINTENANCE_KINDS)[number];
+export const MAINTENANCE_RECORD_PREFIX: Record<MaintenanceKind, string> = { corrective: "CMR", preventive: "PMR" };
+/** Upper bound for the PM / CM amount on a service (= tabs on its record). */
+export const MAINTENANCE_MAX_SLOTS = 60;
+
 export const PRODUCT_STATUSES = ["Active", "Beta", "End of Support"] as const;
 
 export const EVENT_TYPES = [

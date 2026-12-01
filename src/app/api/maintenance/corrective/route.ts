@@ -10,6 +10,7 @@ export const GET = route("maintenance:read", async () => {
   return { items: await listCorrective() };
 });
 
+/** Log the ticket of one tab of a Corrective record: `{ recordId, sequence, ...ticket }`. */
 export const POST = route("maintenance:write", async ({ req, user }) => {
   const input = await parseBody(req, correctiveCreateSchema, "Invalid corrective maintenance input");
   return created({ item: await createCorrective(input, user.id) });

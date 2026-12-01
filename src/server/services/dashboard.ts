@@ -1,4 +1,5 @@
 import { isCorrectiveDone } from "@/shared/constants";
+import { currentVisitIds } from "@/shared/pm";
 import { serviceStatus } from "@/shared/serviceRules";
 import { desc } from "drizzle-orm";
 import {
@@ -47,7 +48,9 @@ export async function getDashboard() {
   const resolvedCorrective = cmRows.filter((c) => isCorrectiveDone(c.status)).length;
   const criticalOpen = cmRows.filter((c) => !isCorrectiveDone(c.status) && c.severity === "Critical").length;
 
-  const activePm = pmRows.filter((p) => p.status !== "Completed").length;
+  // Visits of a Preventive record are planned up front; only the one up next on each record is active.
+  const currentPm = currentVisitIds(pmRows);
+  const activePm = pmRows.filter((p) => currentPm.has(p.id)).length;
   const completedPm = pmRows.filter((p) => p.status === "Completed").length;
 
   const activeImplementations = impRows.filter((i) => i.status !== "Go-Live").length;
@@ -141,7 +144,10 @@ export async function getDashboard() {
     incidentsByCustomer,
     upcomingWorkload,
     recentCorrective: cmRows.slice(0, 4),
-    upcomingPm: pmRows.filter((p) => p.status !== "Completed").slice(0, 4),
+    upcomingPm: pmRows
+      .filter((p) => currentPm.has(p.id))
+      .sort((a, b) => a.scheduledDate.getTime() - b.scheduledDate.getTime())
+      .slice(0, 4),
     upcomingEvents: eventRows.slice(0, 5),
     recentAlerts: alertLogs,
   });

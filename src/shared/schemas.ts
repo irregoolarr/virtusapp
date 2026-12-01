@@ -14,6 +14,7 @@ import {
   EVENT_TYPES,
   IMPLEMENTATION_STAGES,
   IMPLEMENTATION_TYPES,
+  MAINTENANCE_MAX_SLOTS,
   PARTNER_STATUSES,
   PARTNER_TIERS,
   PARTNER_TYPES,
@@ -34,7 +35,9 @@ export const loginSchema = z.object({
   password: z.string().min(4),
 });
 
-export const correctiveCreateSchema = z.object({
+// A Corrective ticket always lives in a tab of a Corrective record (created from a Service Number):
+// customer, service and product come from that service, so they are not inputs.
+const correctiveTicketSchema = z.object({
   title: z.string().min(2).max(180),
   description: z.string().min(2),
   severity: z.enum(SEVERITIES).default("High"),
@@ -45,13 +48,18 @@ export const correctiveCreateSchema = z.object({
   subcategory: z.string().trim().min(1).max(80).default("General"),
   source: z.enum(CM_SOURCES).default("Portal"),
   dueDate: z.string().optional().nullable(),
-  customerId: z.number().int().positive().optional().nullable(),
   partnerId: z.number().int().positive().optional().nullable(),
-  serviceNumberId: z.number().int().positive().optional().nullable(),
-  productId: z.number().int().positive().optional().nullable(),
   assigneeId: z.number().int().positive().optional().nullable(),
 });
 
+/** Log the ticket of tab `sequence` (Corrective 1, 2, ...) on a Corrective record. */
+export const correctiveCreateSchema = correctiveTicketSchema.extend({
+  recordId: z.number().int().positive(),
+  sequence: z.number().int().positive(),
+});
+export const correctiveUpdateSchema = correctiveTicketSchema.partial();
+
+/** Shape of a Preventive visit; visits are created from the Service Number's PM amount, never by hand. */
 export const preventiveCreateSchema = z.object({
   title: z.string().min(2).max(180),
   description: z.string().min(2),
@@ -68,6 +76,17 @@ export const preventiveCreateSchema = z.object({
   serviceNumberId: z.number().int().positive().optional().nullable(),
   productId: z.number().int().positive().optional().nullable(),
   assigneeId: z.number().int().positive().optional().nullable(),
+});
+
+/** What can be edited on a Preventive visit (customer / service / product follow its Service Number). */
+export const preventiveUpdateSchema = preventiveCreateSchema
+  .pick({ title: true, description: true, frequency: true, status: true, scheduledDate: true, category: true, subcategory: true, completionNotes: true, checklist: true, assigneeId: true })
+  .partial();
+
+/** General Info of a Corrective / Preventive record. */
+export const maintenanceRecordUpdateSchema = z.object({
+  assigneeId: z.number().int().positive().optional().nullable(),
+  notes: z.string().max(5000).optional().nullable(),
 });
 
 export const implementationCreateSchema = z.object({
@@ -145,7 +164,13 @@ export const serviceCreateSchema = z.object({
     .array(z.enum(SERVICE_TYPES))
     .min(1, "Choose a service type: Installation, Maintenance (Preventive and/or Corrective), or both"),
   slaTier: z.enum(SLA_TIERS).default("24x7 Platinum"),
-  priceIdr: z.number().int().min(0).default(0),
+  // Price breakdown; the total "Price Service" is computed by the server. A part only counts while its
+  // type is ticked; the amounts set how many Preventive / Corrective tabs the service's records get.
+  installPriceIdr: z.number().int().min(0).default(0),
+  pmPriceIdr: z.number().int().min(0).default(0),
+  pmCount: z.number().int().min(0).max(MAINTENANCE_MAX_SLOTS).default(0),
+  cmPriceIdr: z.number().int().min(0).default(0),
+  cmCount: z.number().int().min(0).max(MAINTENANCE_MAX_SLOTS).default(0),
   startDate: contractDate,
   endDate: contractDate,
   customerId: z.number().int().positive(),

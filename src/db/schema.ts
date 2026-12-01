@@ -4,6 +4,7 @@ import {
   index,
   pgTable,
   serial,
+  uniqueIndex,
   varchar,
   text,
   integer,
@@ -141,8 +142,19 @@ export const serviceNumbers = pgTable("service_numbers", {
   slaTier: varchar("sla_tier", { length: 60 }).notNull().default("24x7 Platinum"),
   /** Kept in step with endDate (Active → Expiring Soon → Expired), never typed in. */
   status: varchar("status", { length: 40 }).notNull().default("Active"),
-  /** Shown as "Price Service". The column keeps its old name so existing data and Recycle Bin copies stay valid. */
+  /**
+   * Total "Price Service", always computed by the server = Installation + Maintenance (PM + CM), each part
+   * counting only while its type is ticked. The column keeps its old name so existing data stays valid.
+   */
   priceIdr: rupiah("monthly_fee_idr"),
+  // Price breakdown. Nullable (read as 0) so Recycle Bin copies made before these columns existed still restore.
+  installPriceIdr: bigint("install_price_idr", { mode: "number" }).default(0),
+  pmPriceIdr: bigint("pm_price_idr", { mode: "number" }).default(0),
+  /** Number of PM visits = Preventive tabs on the service's Preventive record. */
+  pmCount: integer("pm_count").default(0),
+  cmPriceIdr: bigint("cm_price_idr", { mode: "number" }).default(0),
+  /** Number of CM tickets = Corrective tabs on the service's Corrective record. */
+  cmCount: integer("cm_count").default(0),
   startDate: timestamp("start_date").notNull(),
   endDate: timestamp("end_date").notNull(),
   customerId: integer("customer_id")
@@ -155,6 +167,29 @@ export const serviceNumbers = pgTable("service_numbers", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/**
+ * A Service Number's Corrective or Preventive record (one of each at most), created from the service.
+ * Its tickets / visits hang off it as Corrective 1..N / Preventive 1..N (`record_id` + `sequence`).
+ */
+export const maintenanceRecords = pgTable(
+  "maintenance_records",
+  {
+    id: serial("id").primaryKey(),
+    recordCode: varchar("record_code", { length: 40 }).notNull().unique(),
+    /** corrective | preventive */
+    kind: varchar("kind", { length: 16 }).notNull(),
+    serviceNumberId: integer("service_number_id")
+      .notNull()
+      .references(() => serviceNumbers.id, { onDelete: "cascade" }),
+    /** Default engineer for new tickets / visits. */
+    assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("maintenance_records_service_kind_idx").on(t.serviceNumberId, t.kind)]
+);
 
 export const correctiveMaintenances = pgTable("corrective_maintenances", {
   id: serial("id").primaryKey(),
@@ -183,9 +218,12 @@ export const correctiveMaintenances = pgTable("corrective_maintenances", {
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
   attachmentCount: integer("attachment_count").notNull().default(0),
+  /** The Corrective record this ticket belongs to, and its tab number (Corrective 1, 2, ...). */
+  recordId: integer("record_id").references(() => maintenanceRecords.id, { onDelete: "cascade" }),
+  sequence: integer("sequence"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex("corrective_record_sequence_idx").on(t.recordId, t.sequence)]);
 
 export const preventiveMaintenances = pgTable("preventive_maintenances", {
   id: serial("id").primaryKey(),
@@ -209,9 +247,12 @@ export const preventiveMaintenances = pgTable("preventive_maintenances", {
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
   attachmentCount: integer("attachment_count").notNull().default(0),
+  /** The Preventive record this visit belongs to, and its tab number (Preventive 1, 2, ...). */
+  recordId: integer("record_id").references(() => maintenanceRecords.id, { onDelete: "cascade" }),
+  sequence: integer("sequence"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex("preventive_record_sequence_idx").on(t.recordId, t.sequence)]);
 
 export const implementations = pgTable("implementations", {
   id: serial("id").primaryKey(),

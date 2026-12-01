@@ -1,9 +1,9 @@
 import { idParam, parseBody, route } from "@/server/http";
 import { deletePreventive, updatePreventive } from "@/server/services/preventive";
-import { preventiveCreateSchema } from "@/shared/schemas";
+import { preventiveUpdateSchema } from "@/shared/schemas";
 
 export const PATCH = route("maintenance:write", async ({ req, params, user }) => {
-  const input = await parseBody(req, preventiveCreateSchema.partial(), "Invalid update payload");
+  const input = await parseBody(req, preventiveUpdateSchema, "Invalid update payload");
   return { item: await updatePreventive(idParam(params), input, user.id) };
 });
 

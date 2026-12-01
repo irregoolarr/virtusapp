@@ -2,13 +2,15 @@
 // the Service Type checkboxes, and the first Preventive visit.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { currentVisitIds } from "../src/shared/pm";
 import {
   addMonthsUtc,
   choiceFromTypes,
-  firstPreventiveVisit,
   normalizeServiceTypes,
+  servicePrice,
   serviceStatus,
   serviceTypeSummary,
+  spreadVisitDates,
   typeChoiceProblem,
   typesFromChoice,
 } from "../src/shared/serviceRules";
@@ -79,16 +81,44 @@ test("Service Type reads back as Installation / Maintenance (kinds)", () => {
   assert.equal(serviceTypeSummary(null), "");
 });
 
-test("First Preventive visit: a quarter after the service starts, never sooner than 2 days ahead, 09:00 WIB", () => {
-  const now = utc("2026-12-01");
-  // service starts in the future: first visit is 3 months after it starts
-  assert.equal(firstPreventiveVisit(utc("2027-02-01"), now).toISOString(), "2027-05-01T02:00:00.000Z");
-  // service already running: the next quarterly date after today (15 Jan 2026 + 4 quarters)
-  assert.equal(firstPreventiveVisit(utc("2026-01-15"), now).toISOString(), "2027-01-15T02:00:00.000Z");
-  // a quarterly date that is only 1 day away is skipped for the next one
-  assert.equal(firstPreventiveVisit(utc("2026-09-02"), now).toISOString(), "2027-03-02T02:00:00.000Z");
-  // exactly 2 days away is fine
-  assert.equal(firstPreventiveVisit(utc("2026-09-03"), now).toISOString(), "2026-12-03T02:00:00.000Z");
-  // month-end start dates clamp instead of overflowing into the next month
-  assert.equal(firstPreventiveVisit(utc("2026-11-30"), now).toISOString(), "2027-02-28T02:00:00.000Z");
+test("Price Service: Total = Installation + Maintenance (PM + CM), each part only while its type is ticked", () => {
+  const prices = { installPriceIdr: 10_000_000, pmPriceIdr: 4_000_000, cmPriceIdr: 2_500_000 };
+  assert.deepEqual(servicePrice({ serviceTypes: ["Installation", "Preventive", "Corrective"], ...prices }), {
+    install: 10_000_000,
+    pm: 4_000_000,
+    cm: 2_500_000,
+    maintenance: 6_500_000,
+    total: 16_500_000,
+  });
+  // only Corrective ticked: Installation and PM prices are ignored
+  assert.equal(servicePrice({ serviceTypes: ["Corrective"], ...prices }).total, 2_500_000);
+  assert.equal(servicePrice({ serviceTypes: ["Installation"], ...prices }).maintenance, 0);
+  assert.equal(servicePrice({ serviceTypes: [], ...prices }).total, 0);
+  // missing parts read as 0
+  assert.equal(servicePrice({ serviceTypes: ["Preventive"], pmPriceIdr: null }).total, 0);
+});
+
+test("Preventive visits are spread evenly over the contract, in the middle of each period, at 09:00 WIB", () => {
+  const four = spreadVisitDates(utc("2027-01-01"), utc("2028-01-01"), 4).map((d) => d.toISOString());
+  assert.deepEqual(four, ["2027-02-15T02:00:00.000Z", "2027-05-17T02:00:00.000Z", "2027-08-17T02:00:00.000Z", "2027-11-16T02:00:00.000Z"]);
+  const twelve = spreadVisitDates(utc("2027-01-01"), utc("2028-01-01"), 12);
+  assert.equal(twelve.length, 12);
+  for (let i = 1; i < twelve.length; i++) assert.ok(twelve[i] > twelve[i - 1], "visits are in order");
+  assert.ok(twelve[0] > utc("2027-01-01") && twelve[11] < utc("2028-01-01"), "never on the first or last day");
+  assert.deepEqual(spreadVisitDates(utc("2027-01-01"), utc("2028-01-01"), 0), []);
+  // an end before the start doesn't produce dates in the past of `from`
+  assert.ok(spreadVisitDates(utc("2027-01-01"), utc("2026-01-01"), 2).every((d) => d >= utc("2027-01-01")));
+});
+
+test("Only the visit that is up next on each Preventive record is current", () => {
+  const visits = [
+    { id: 1, recordId: 7, sequence: 1, status: "Completed" },
+    { id: 2, recordId: 7, sequence: 2, status: "Scheduled" },
+    { id: 3, recordId: 7, sequence: 3, status: "Scheduled" },
+    { id: 4, recordId: 8, sequence: 1, status: "In Progress" },
+    { id: 5, recordId: 8, sequence: 2, status: "Scheduled" },
+    { id: 6, recordId: null, sequence: null, status: "Scheduled" }, // stand-alone (before records existed)
+    { id: 7, recordId: 9, sequence: 1, status: "Completed" },
+  ];
+  assert.deepEqual([...currentVisitIds(visits)].sort(), [2, 4, 6]);
 });

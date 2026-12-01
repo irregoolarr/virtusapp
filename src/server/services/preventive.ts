@@ -1,17 +1,17 @@
-import { and, desc, eq, gt, isNull, lte, ne } from "drizzle-orm";
-import { customers, db, preventiveMaintenances, products, serviceNumbers, users } from "@/db";
+import { and, asc, desc, eq, gt, isNull, lte, ne, sql, type SQL } from "drizzle-orm";
+import { customers, db, maintenanceRecords, preventiveMaintenances, products, serviceNumbers, users } from "@/db";
 import { formatForEmail } from "@/lib/utils";
 import { badRequest, definedFields, notFound, serialize } from "@/server/http";
-import { PM_CATEGORIES } from "@/shared/constants";
+import { PM_CATEGORIES, PM_DEFAULT_CHECKLIST, PM_FREQUENCY_MONTHS, PM_FREQUENCIES } from "@/shared/constants";
 import { nextVisitDate } from "@/shared/pm";
+import { serviceStatus, spreadVisitDates } from "@/shared/serviceRules";
 import { formatDuration } from "@/shared/sla";
 import type { PreventiveItem } from "@/shared/types";
-import { pmCompleteSchema, preventiveCreateSchema } from "@/shared/schemas";
+import { pmCompleteSchema, preventiveCreateSchema, preventiveUpdateSchema } from "@/shared/schemas";
 import type { z } from "zod";
 import { logActivity, notifyByEmail } from "./activities";
 import {
   checkCategory,
-  checkServiceBelongsToCustomer,
   customerContact,
   getCommentCounts,
   managerEmails,
@@ -23,14 +23,35 @@ import {
 import { moveToRecycleBin } from "./recycleBin";
 
 type CreateInput = z.output<typeof preventiveCreateSchema>;
-type UpdateInput = Partial<CreateInput>;
+type UpdateInput = z.output<typeof preventiveUpdateSchema>;
 type PmRow = typeof preventiveMaintenances.$inferSelect;
+type ServiceRow = typeof serviceNumbers.$inferSelect;
+type RecordRow = typeof maintenanceRecords.$inferSelect;
 
 const ENTITY = "preventive" as const;
 
+/**
+ * SQL condition: this visit is the one up next on its record (no earlier visit of the record is still
+ * open). Later visits wait greyed out: no reminders or overdue alerts until their turn comes.
+ */
+export const isCurrentVisit = sql`not exists (select 1 from ${preventiveMaintenances} as earlier where earlier.record_id = ${preventiveMaintenances.recordId} and earlier.sequence < ${preventiveMaintenances.sequence} and earlier.status <> 'Completed')`;
+
+/** Preventive k can only be worked on once Preventive k-1 is completed. */
+async function assertUnlocked(v: { recordId: number | null; sequence: number | null }): Promise<void> {
+  if (!v.recordId || !v.sequence || v.sequence <= 1) return;
+  const [previous] = await db
+    .select({ status: preventiveMaintenances.status })
+    .from(preventiveMaintenances)
+    .where(and(eq(preventiveMaintenances.recordId, v.recordId), eq(preventiveMaintenances.sequence, v.sequence - 1)))
+    .limit(1);
+  if (!previous || previous.status !== "Completed") {
+    throw badRequest(`Preventive ${v.sequence} is locked until Preventive ${v.sequence - 1} is completed`);
+  }
+}
+
 // ---- Reads -----------------------------------------------------------------
 
-export async function listPreventive(): Promise<PreventiveItem[]> {
+export async function listPreventive(where?: SQL): Promise<PreventiveItem[]> {
   const [rows, commentMap] = await Promise.all([
     db
       .select({
@@ -49,6 +70,7 @@ export async function listPreventive(): Promise<PreventiveItem[]> {
       .leftJoin(products, eq(preventiveMaintenances.productId, products.id))
       .leftJoin(serviceNumbers, eq(preventiveMaintenances.serviceNumberId, serviceNumbers.id))
       .leftJoin(users, eq(preventiveMaintenances.assigneeId, users.id))
+      .where(where)
       .orderBy(desc(preventiveMaintenances.createdAt)),
     getCommentCounts(ENTITY),
   ]);
@@ -65,10 +87,9 @@ const checklistProgress = (p: PmRow) => `${p.checklist.filter((c) => c.done).len
 
 // ---- Create / update / delete ---------------------------------------------------
 
-/** Insert a visit and record + announce it (used by create and "schedule next"). */
+/** Insert a stand-alone visit and record + announce it ("schedule next" for visits made before records existed). */
 async function insertPlan(d: CreateInput, actorId: number, note?: string): Promise<PmRow> {
   checkCategory(PM_CATEGORIES, d.category, d.subcategory);
-  await checkServiceBelongsToCustomer(d.serviceNumberId, d.customerId);
 
   const seq = await nextSequence(preventiveMaintenances.id);
   const [created] = await db
@@ -117,20 +138,116 @@ async function insertPlan(d: CreateInput, actorId: number, note?: string): Promi
   return created;
 }
 
-export async function createPreventive(d: CreateInput, actorId: number) {
-  return serialize(await insertPlan(d, actorId));
+// ---- Visits planned from the Service Number ------------------------------------------------
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** Closest standard frequency for visits spread `n` times over `from` → `end` (a label only). */
+function frequencyLabel(from: Date, end: Date, n: number): string {
+  const months = Math.max((end.getTime() - from.getTime()) / (30.44 * 86_400_000), 0) / Math.max(n, 1);
+  return PM_FREQUENCIES.reduce((best, f) => (Math.abs(PM_FREQUENCY_MONTHS[f] - months) < Math.abs(PM_FREQUENCY_MONTHS[best] - months) ? f : best), "Quarterly" as string);
+}
+
+/**
+ * Add visits `firstSequence`.. to a Preventive record on the given dates. Customer, service, product
+ * come from the Service Number; the engineer is the record's default. One email tells the engineer
+ * the plan (not one per visit).
+ */
+export async function planVisits(record: RecordRow, service: ServiceRow, dates: Date[], firstSequence: number, total: number, actorId: number): Promise<PmRow[]> {
+  const created: PmRow[] = [];
+  const stamp = Date.now();
+  const frequency = dates.length ? frequencyLabel(dates[0], service.endDate, Math.max(total - firstSequence + 1, 1)) : "Quarterly";
+  for (const [i, scheduledDate] of dates.entries()) {
+    const sequence = firstSequence + i;
+    const seq = await nextSequence(preventiveMaintenances.id);
+    const [visit] = await db
+      .insert(preventiveMaintenances)
+      .values({
+        id: seq,
+        planCode: nextFormattedCode("PM", seq),
+        title: clip(`Preventive ${sequence} — ${service.title}`, 180),
+        description: `Preventive visit ${sequence} of ${total} for service number ${service.serviceNumber} (${service.title}).`,
+        frequency,
+        status: "Scheduled",
+        category: "Other",
+        subcategory: "General",
+        scheduledDate,
+        checklist: PM_DEFAULT_CHECKLIST.map((label, n) => ({ id: `chk-${stamp}-${sequence}-${n}`, label, done: false })),
+        customerId: service.customerId,
+        serviceNumberId: service.id,
+        productId: service.productId,
+        assigneeId: record.assigneeId ?? service.picUserId ?? actorId,
+        recordId: record.id,
+        sequence,
+      })
+      .returning();
+    await logActivity({
+      entityType: ENTITY,
+      entityId: visit.id,
+      type: "Update",
+      category: "Visit Scheduled",
+      subject: `${visit.planCode} planned as Preventive ${sequence} of ${total} (${record.recordCode}) for ${formatForEmail(scheduledDate)}`,
+      body: `${service.serviceNumber} — ${service.title}`,
+      actorId,
+    });
+    created.push(visit);
+  }
+  const engineer = await userContact(created[0]?.assigneeId);
+  if (engineer && created.length > 0) {
+    await notifyByEmail({
+      entityType: ENTITY,
+      entityId: created[0].id,
+      to: [engineer.email],
+      subject: `${record.recordCode} preventive visits planned for ${service.serviceNumber}`,
+      body: `Hello ${engineer.name},\n\n${record.recordCode} — ${service.title} (${service.serviceNumber})\n\n${created
+        .map((v) => `Preventive ${v.sequence}: ${v.planCode} on ${formatForEmail(v.scheduledDate)}`)
+        .join("\n")}\n\nEach visit opens once the previous one is completed.`,
+      actorId,
+    });
+  }
+  return created;
+}
+
+/**
+ * Keep a Preventive record's visits in step with the PM amount on its Service Number: add visits
+ * (spread from the last planned one, or today, to the End Date) or move untouched trailing visits to the
+ * Recycle Bin. Returns notes for the person saving the service.
+ */
+export async function syncPreventiveVisits(service: ServiceRow, actorId: number): Promise<{ added: PmRow[]; notes: string[] }> {
+  const notes: string[] = [];
+  const [record] = await db
+    .select()
+    .from(maintenanceRecords)
+    .where(and(eq(maintenanceRecords.serviceNumberId, service.id), eq(maintenanceRecords.kind, "preventive")))
+    .limit(1);
+  if (!record || serviceStatus(service.endDate) === "Expired") return { added: [], notes };
+  const target = service.pmCount ?? 0;
+  const visits = await db.select().from(preventiveMaintenances).where(eq(preventiveMaintenances.recordId, record.id)).orderBy(asc(preventiveMaintenances.sequence));
+  const planned = Math.max(0, ...visits.map((v) => v.sequence ?? 0));
+
+  if (target > planned) {
+    const last = visits.at(-1)?.scheduledDate;
+    const from = new Date(Math.max(Date.now(), last?.getTime() ?? 0, service.startDate.getTime()));
+    const added = await planVisits(record, service, spreadVisitDates(from, service.endDate, target - planned), planned + 1, target, actorId);
+    return { added, notes };
+  }
+  for (const v of [...visits].reverse()) {
+    if ((v.sequence ?? 0) <= target) break;
+    if (v.status !== "Scheduled" || v.lastCompletedAt) {
+      notes.push(`${v.planCode} (Preventive ${v.sequence}) is already under way and was kept.`);
+      continue;
+    }
+    await moveToRecycleBin("preventive", v.id, actorId);
+    notes.push(`${v.planCode} (Preventive ${v.sequence}) was removed (moved to the Recycle Bin) because the PM amount is now ${target}.`);
+  }
+  return { added: [], notes };
 }
 
 export async function updatePreventive(id: number, d: UpdateInput, actorId: number) {
   const before = await getPlan(id);
+  await assertUnlocked(before);
   if (d.category !== undefined || d.subcategory !== undefined) {
     checkCategory(PM_CATEGORIES, d.category ?? before.category, d.subcategory ?? before.subcategory);
-  }
-  if (d.serviceNumberId !== undefined || d.customerId !== undefined) {
-    await checkServiceBelongsToCustomer(
-      d.serviceNumberId !== undefined ? d.serviceNumberId : before.serviceNumberId,
-      d.customerId !== undefined ? d.customerId : before.customerId
-    );
   }
   if (d.status === "Completed" && before.status !== "Completed") {
     throw badRequest("Use Complete to finish a visit (it records the completion report)");
@@ -147,9 +264,6 @@ export async function updatePreventive(id: number, d: UpdateInput, actorId: numb
       "subcategory",
       "completionNotes",
       "checklist",
-      "customerId",
-      "serviceNumberId",
-      "productId",
       "assigneeId",
     ] as const),
     ...(d.status !== undefined && d.status !== before.status && { status: d.status }),
@@ -214,6 +328,10 @@ async function recordChanges(before: PmRow, after: PmRow, actorId: number) {
 
 /** Moves the record to the Recycle Bin (restorable for RECYCLE_BIN_DAYS). */
 export async function deletePreventive(id: number, actorId: number | null = null): Promise<void> {
+  const visit = await getPlan(id);
+  if (visit.recordId) {
+    throw badRequest("Visits follow the PM amount on the Service Number: change the amount there to remove visits");
+  }
   await moveToRecycleBin("preventive", id, actorId);
 }
 
@@ -221,11 +339,14 @@ export async function deletePreventive(id: number, actorId: number | null = null
 
 export async function completePreventive(id: number, d: z.output<typeof pmCompleteSchema>, actorId: number) {
   const before = await getPlan(id);
+  await assertUnlocked(before);
   if (before.status === "Completed") throw badRequest(`${before.planCode} is already completed`);
 
   const cust = d.notifyCustomer ? await customerContact(before.customerId) : null;
   if (d.notifyCustomer && !cust) throw badRequest("This plan has no customer contact email to notify");
-  const nextDate = d.scheduleNext ? parseDateOrNull(d.nextScheduledDate) ?? nextVisitDate(before.scheduledDate, before.frequency) : null;
+  // Visits of a record are all planned up front, so "schedule next" only applies to stand-alone visits.
+  const nextDate =
+    d.scheduleNext && !before.recordId ? parseDateOrNull(d.nextScheduledDate) ?? nextVisitDate(before.scheduledDate, before.frequency) : null;
 
   const now = new Date();
   const [after] = await db
@@ -316,7 +437,8 @@ export async function runPmChecks(): Promise<{ reminded: number; overdue: number
           ne(preventiveMaintenances.status, "Completed"),
           isNull(preventiveMaintenances.reminderSentAt),
           gt(preventiveMaintenances.scheduledDate, now),
-          lte(preventiveMaintenances.scheduledDate, in24h)
+          lte(preventiveMaintenances.scheduledDate, in24h),
+          isCurrentVisit
         )
       ),
     db
@@ -326,7 +448,8 @@ export async function runPmChecks(): Promise<{ reminded: number; overdue: number
         and(
           ne(preventiveMaintenances.status, "Completed"),
           isNull(preventiveMaintenances.overdueNotifiedAt),
-          lte(preventiveMaintenances.scheduledDate, overdueBefore)
+          lte(preventiveMaintenances.scheduledDate, overdueBefore),
+          isCurrentVisit
         )
       ),
   ]);

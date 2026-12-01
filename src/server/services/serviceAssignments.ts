@@ -1,23 +1,25 @@
 // What a service number's Service Type does once it is saved ("auto assign to the menu"):
 //
 //   Installation → a new Implementation project (Kickoff), led by the service's PIC
-//   Preventive   → the first Preventive visit (quarterly), assigned to the PIC
-//   Corrective   → nothing is created: a ticket is an incident with an SLA clock. The Corrective
-//                  form simply offers services that include Corrective (checkServiceCoversCorrective).
+//   Preventive   → the service's Preventive record (PMR-…) with its PM-amount visits planned,
+//                  spread over the contract: Preventive 1..N
+//   Corrective   → the service's Corrective record (CMR-…) with CM-amount tabs; a tab becomes a
+//                  ticket only when someone logs it (a ticket is an incident with an SLA clock)
 //
-// Customer, Partner, Product and PIC are copied from the service. Only types that were *newly*
-// ticked are assigned, and a menu that already has a record for this service is left alone, so
-// saving a service again never creates duplicates. This is the service workflow doing its job,
-// so it runs whatever other permissions the person saving the service has.
+// Customer, Partner, Product and PIC come from the service. Only types that were *newly* ticked are
+// assigned, and a menu that already has a record for this service is left alone, so saving a service
+// again never creates duplicates. This is the service workflow doing its job, so it runs whatever
+// other permissions the person saving the service has.
 import { eq } from "drizzle-orm";
-import { db, implementations, preventiveMaintenances, serviceNumbers } from "@/db";
-import { IMPLEMENTATION_DEFAULT_MILESTONES, PM_DEFAULT_CHECKLIST, type ServiceType } from "@/shared/constants";
-import { implementationCreateSchema, preventiveCreateSchema } from "@/shared/schemas";
-import { firstPreventiveVisit } from "@/shared/serviceRules";
+import { db, implementations, serviceNumbers } from "@/db";
+import { IMPLEMENTATION_DEFAULT_MILESTONES, type ServiceType } from "@/shared/constants";
+import { implementationCreateSchema } from "@/shared/schemas";
+import { spreadVisitDates } from "@/shared/serviceRules";
 import type { ServiceAssignment } from "@/shared/types";
 import type { z } from "zod";
 import { createImplementation } from "./implementations";
-import { createPreventive } from "./preventive";
+import { ensureRecord } from "./maintenanceRecords";
+import { planVisits } from "./preventive";
 
 type ServiceRow = typeof serviceNumbers.$inferSelect;
 
@@ -44,25 +46,6 @@ function implementationInput(s: ServiceRow, now: Date): z.output<typeof implemen
   };
 }
 
-function preventiveInput(s: ServiceRow, now: Date): z.output<typeof preventiveCreateSchema> {
-  const stamp = Date.now();
-  return {
-    title: clip(`Preventive maintenance — ${s.title}`, 180),
-    description: `Preventive maintenance for service number ${s.serviceNumber} (${s.title}). Added automatically from the service number; the first visit is one quarter after the service starts.`,
-    frequency: "Quarterly",
-    status: "Scheduled",
-    scheduledDate: firstPreventiveVisit(s.startDate, now).toISOString(),
-    category: "Other",
-    subcategory: "General",
-    completionNotes: null,
-    checklist: PM_DEFAULT_CHECKLIST.map((label, i) => ({ id: `chk-${stamp}-${i}`, label, done: false })),
-    customerId: s.customerId,
-    serviceNumberId: s.id,
-    productId: s.productId,
-    assigneeId: s.picUserId,
-  };
-}
-
 /**
  * Add the saved service to the menus of the types in `added` (the newly ticked ones).
  * Never throws: a failure becomes a note so the service itself is still saved.
@@ -74,17 +57,15 @@ export async function assignToMenus(
 ): Promise<{ assigned: ServiceAssignment[]; notes: string[] }> {
   const assigned: ServiceAssignment[] = [];
   const notes: string[] = [];
-  const wantsImplementation = added.includes("Installation");
-  const wantsPreventive = added.includes("Preventive");
-  if (!wantsImplementation && !wantsPreventive) return { assigned, notes };
+  if (added.length === 0) return { assigned, notes };
 
   const now = new Date();
   if (service.endDate.getTime() <= now.getTime()) {
-    notes.push(`${service.serviceNumber} has already expired, so nothing was added to the Implementation or Preventive menu.`);
+    notes.push(`${service.serviceNumber} has already expired, so nothing was added to the Implementation, Preventive or Corrective menu.`);
     return { assigned, notes };
   }
 
-  if (wantsImplementation) {
+  if (added.includes("Installation")) {
     try {
       const [existing] = await db
         .select({ code: implementations.projectCode })
@@ -103,22 +84,35 @@ export async function assignToMenus(
     }
   }
 
-  if (wantsPreventive) {
+  if (added.includes("Preventive")) {
     try {
-      const [existing] = await db
-        .select({ code: preventiveMaintenances.planCode })
-        .from(preventiveMaintenances)
-        .where(eq(preventiveMaintenances.serviceNumberId, service.id))
-        .limit(1);
-      if (existing) {
-        notes.push(`${service.serviceNumber} already has preventive plan ${existing.code}, so no new visit was scheduled.`);
+      const { record, created } = await ensureRecord("preventive", service);
+      if (created) {
+        const count = service.pmCount ?? 0;
+        const from = new Date(Math.max(now.getTime(), service.startDate.getTime()));
+        const visits = await planVisits(record, service, spreadVisitDates(from, service.endDate, count), 1, count, actorId);
+        assigned.push({ menu: "Preventive", code: `${record.recordCode} (${visits.length} visit${visits.length === 1 ? "" : "s"})` });
       } else {
-        const created = await createPreventive(preventiveInput(service, now), actorId);
-        assigned.push({ menu: "Preventive", code: created.planCode });
+        notes.push(`${service.serviceNumber} already has Preventive record ${record.recordCode}; its visits follow the PM amount.`);
       }
     } catch (err) {
       console.error("Service number → Preventive failed", err);
-      notes.push(`The Preventive visit could not be scheduled: ${reason(err)}`);
+      notes.push(`The Preventive record could not be created: ${reason(err)}`);
+    }
+  }
+
+  if (added.includes("Corrective")) {
+    try {
+      const { record, created } = await ensureRecord("corrective", service);
+      if (created) {
+        const count = service.cmCount ?? 0;
+        assigned.push({ menu: "Corrective", code: `${record.recordCode} (${count} ticket${count === 1 ? "" : "s"})` });
+      } else {
+        notes.push(`${service.serviceNumber} already has Corrective record ${record.recordCode}.`);
+      }
+    } catch (err) {
+      console.error("Service number → Corrective failed", err);
+      notes.push(`The Corrective record could not be created: ${reason(err)}`);
     }
   }
 
