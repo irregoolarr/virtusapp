@@ -24,14 +24,16 @@ interface FieldDef {
   label: string;
   kind?: ValueKind;
   optional?: boolean;
+  /** Standard template text (cover titles, headings, opening paragraphs): locked in the app's editor. */
+  fixed?: boolean;
 }
 
 /** Every field of the report, in document order. */
 export const CM_FIELDS: FieldDef[] = [
-  { key: "docType", label: "Cover: document type" },
-  { key: "title", label: "Cover: report title" },
+  { key: "docType", label: "Cover: document type", fixed: true },
+  { key: "title", label: "Cover: report title", fixed: true },
   { key: "product", label: "Solusi / Produk" },
-  { key: "subtitle", label: "Cover: subtitle" },
+  { key: "subtitle", label: "Cover: subtitle", fixed: true },
   { key: "customer", label: "End User / Customer" },
   { key: "division", label: "Divisi / Unit Kerja" },
   { key: "ticket", label: "Nomor Tiket / Referensi CM" },
@@ -40,36 +42,36 @@ export const CM_FIELDS: FieldDef[] = [
   { key: "execEnd", label: "Jam selesai pelaksanaan", kind: "time" },
   { key: "executor", label: "Pelaksana Teknis" },
   { key: "vendor", label: "Disusun oleh (vendor)" },
-  { key: "h_bab1", label: "Judul BAB 1" },
-  { key: "introBab1", label: "BAB 1: paragraf pembuka", kind: "rich" },
-  { key: "h_1_1", label: "Judul 1.1" },
+  { key: "h_bab1", label: "Judul BAB 1", fixed: true },
+  { key: "introBab1", label: "BAB 1: paragraf pembuka", kind: "rich", fixed: true },
+  { key: "h_1_1", label: "Judul 1.1", fixed: true },
   { key: "severity", label: "1.1 Kategori Severity / Prioritas", kind: "choice" },
   { key: "method", label: "1.1 Metode Pelaksanaan (Remote / Onsite)", kind: "choice" },
   { key: "components", label: "1.1 Komponen / Modul Terdampak" },
   { key: "versions", label: "1.1 Versi Produk / Software" },
   { key: "environment", label: "1.1 Sistem Operasi & Environment" },
   { key: "team", label: "1.1 Unit Kerja / Tim Terkait" },
-  { key: "h_1_2", label: "Judul 1.2" },
-  { key: "h_bab2", label: "Judul BAB 2" },
-  { key: "h_2_1", label: "Judul 2.1" },
-  { key: "h_2_2", label: "Judul 2.2" },
+  { key: "h_1_2", label: "Judul 1.2", fixed: true },
+  { key: "h_bab2", label: "Judul BAB 2", fixed: true },
+  { key: "h_2_1", label: "Judul 2.1", fixed: true },
+  { key: "h_2_2", label: "Judul 2.2", fixed: true },
   { key: "problem", label: "2.2 Kondisi Awal & Dampak Operasional", kind: "rich" },
-  { key: "h_bab3", label: "Judul BAB 3" },
-  { key: "h_3_1", label: "Judul 3.1" },
-  { key: "findingsIntro", label: "3.1 Paragraf pembuka" },
+  { key: "h_bab3", label: "Judul BAB 3", fixed: true },
+  { key: "h_3_1", label: "Judul 3.1", fixed: true },
+  { key: "findingsIntro", label: "3.1 Paragraf pembuka", fixed: true },
   { key: "findings", label: "3.1 Temuan Teknis & Hasil Investigasi", kind: "rich" },
-  { key: "h_3_2", label: "Judul 3.2" },
+  { key: "h_3_2", label: "Judul 3.2", fixed: true },
   { key: "rootCause", label: "3.2 Kesimpulan Root Cause" },
-  { key: "h_bab4", label: "Judul BAB 4" },
-  { key: "h_4_1", label: "Judul 4.1" },
-  { key: "h_4_2", label: "Judul 4.2" },
-  { key: "h_bab5", label: "Judul BAB 5" },
-  { key: "shotsIntro", label: "BAB 5: paragraf pembuka" },
-  { key: "h_bab6", label: "Judul BAB 6" },
-  { key: "recsIntro", label: "BAB 6: paragraf pembuka", kind: "rich" },
+  { key: "h_bab4", label: "Judul BAB 4", fixed: true },
+  { key: "h_4_1", label: "Judul 4.1", fixed: true },
+  { key: "h_4_2", label: "Judul 4.2", fixed: true },
+  { key: "h_bab5", label: "Judul BAB 5", fixed: true },
+  { key: "shotsIntro", label: "BAB 5: paragraf pembuka", fixed: true },
+  { key: "h_bab6", label: "Judul BAB 6", fixed: true },
+  { key: "recsIntro", label: "BAB 6: paragraf pembuka", kind: "rich", fixed: true },
   { key: "recommendations", label: "BAB 6: Rekomendasi", kind: "rich" },
-  { key: "h_bab7", label: "Judul BAB 7" },
-  { key: "signoffIntro", label: "BAB 7: paragraf pengesahan", kind: "rich" },
+  { key: "h_bab7", label: "Judul BAB 7", fixed: true },
+  { key: "signoffIntro", label: "BAB 7: paragraf pengesahan", kind: "rich", fixed: true },
   { key: "approverOrg", label: "BAB 7: Diperiksa & Disetujui Oleh" },
   { key: "vendorSignName", label: "BAB 7: Nama (pelaksana)" },
   { key: "vendorSignRole", label: "BAB 7: Jabatan (pelaksana)" },
@@ -150,6 +152,9 @@ export const CM_TABLE_DEFS: Record<CmTable, { label: string; row: string; min: n
     ],
   },
 };
+
+/** Keys of the standard template text, which the app's editor locks. */
+export const CM_FIXED_FIELDS = CM_FIELDS.filter((f) => f.fixed).map((f) => f.key);
 
 /** Logos and signatures: optional (an empty slot prints as blank space). */
 export const CM_IMAGE_KEYS = ["logoCustomer", "logoVendor", "signatureVendor", "signatureCustomer"] as const;
@@ -261,6 +266,45 @@ export function cmReportProblems(data: CmReportData): CmProblem[] {
     });
   }
   return problems;
+}
+
+export interface CmChecklistItem {
+  label: string;
+  target: CmTarget;
+  /** missing: empty or still a template hint; optional: may stay empty. */
+  state: "done" | "missing" | "optional";
+  /** For tables: what is still missing in it. */
+  detail?: string;
+}
+
+/**
+ * What has to be filled in, in document order, with how far each part is (the report editor's checklist):
+ * every field that isn't fixed template text, and every table.
+ */
+export function cmChecklist(data: CmReportData): CmChecklistItem[] {
+  const problems = cmReportProblems(data);
+  const items: CmChecklistItem[] = [];
+  for (const f of CM_FIELDS) {
+    if (f.fixed) continue;
+    const missing = problems.some((p) => p.target.kind === "field" && p.target.key === f.key);
+    const empty = f.optional && isUnfilled((data.fields ?? {})[f.key], f.kind);
+    items.push({ label: f.label, target: { kind: "field", key: f.key }, state: missing ? "missing" : empty ? "optional" : "done" });
+  }
+  for (const table of CM_TABLES) {
+    const def = CM_TABLE_DEFS[table];
+    const mine = problems.filter((p) => p.target.kind !== "field" && p.target.table === table);
+    const rows = data.tables?.[table]?.length ?? 0;
+    const first = mine.find((p) => p.target.kind === "cell") ?? mine[0];
+    items.push({
+      label: def.label,
+      target: first?.target ?? { kind: "table", table },
+      state: mine.length ? "missing" : rows === 0 && def.min === 0 ? "optional" : "done",
+      detail: mine.length
+        ? `${mine.length} value${mine.length === 1 ? "" : "s"} missing`
+        : `${rows} ${def.row}${rows === 1 ? "" : "s"}`,
+    });
+  }
+  return items;
 }
 
 /** Short resolution text for the ticket, taken from the confirmed report. */

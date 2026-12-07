@@ -47,7 +47,7 @@ interface MaintenanceSetup {
  */
 async function maintenanceService(
   cookie: string,
-  opts: { types: string[]; cmCount?: number; pmCount?: number; startDays?: number; endDays?: number; label?: string }
+  opts: { types: string[]; cmCount?: number; pmCount?: number; cmOption?: string; startDays?: number; endDays?: number; label?: string }
 ): Promise<MaintenanceSetup> {
   const stamp = `${Date.now()}${Math.round(Math.random() * 1e5)}`;
   const label = opts.label ?? "Maint";
@@ -61,6 +61,7 @@ async function maintenanceService(
     serviceTypes: opts.types,
     cmCount: opts.cmCount ?? 0,
     pmCount: opts.pmCount ?? 0,
+    ...(opts.cmOption && { cmOption: opts.cmOption }),
     startDate: dayOffset(opts.startDays ?? -10),
     endDate: dayOffset(opts.endDays ?? 365),
     customerId,
@@ -114,6 +115,7 @@ test("All UI routes return HTTP 200", async () => {
     "/preventive",
     "/implementations",
     "/poc",
+    "/pipeline",
     "/customers",
     "/services",
     "/products",
@@ -134,9 +136,9 @@ test("Health & authentication boundary checks", async () => {
   assert.equal(health.status, 200);
   assert.equal((health.json as { ok: boolean; database: string }).ok, true);
   assert.equal((health.json as { ok: boolean; database: string }).database, "postgresql");
-  // Pipeline was removed: neither its page nor its API exists any more
-  assert.equal((await fetch(`${BASE_URL}/pipeline`)).status, 404);
-  assert.equal((await fetch(`${BASE_URL}/api/pipeline`)).status, 404);
+  // Attachments (and their Google Drive storage) were removed: the API no longer exists
+  assert.equal((await fetch(`${BASE_URL}/api/attachments`)).status, 404);
+  assert.equal((await fetch(`${BASE_URL}/api/attachments/config`)).status, 404);
 
   for (const endpoint of [
     "/api/dashboard",
@@ -144,6 +146,7 @@ test("Health & authentication boundary checks", async () => {
     "/api/maintenance/preventive",
     "/api/implementations",
     "/api/poc",
+    "/api/pipeline",
     "/api/customers",
     "/api/partners",
     "/api/services",
@@ -402,6 +405,36 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   assert.equal(pocRes.status, 201);
   const pocId = (pocRes.json as { item: { id: number } }).item.id;
 
+  const dealRes = await api(
+    "/api/pipeline",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Test Pipeline Deal",
+        description: "Managed expansion",
+        stage: "Contacted",
+        dealValueIdr: 5000,
+        customerId,
+      }),
+    },
+    adminCookie
+  );
+  assert.equal(dealRes.status, 201, JSON.stringify(dealRes.json));
+  const dealId = (dealRes.json as { item: { id: number; dealCode: string } }).item.id;
+  assert.ok((dealRes.json as { item: { dealCode: string } }).item.dealCode.startsWith("PIP-"));
+  // Closing a deal sets the probability to 100%
+  const closed = await api(`/api/pipeline/${dealId}`, { method: "PATCH", body: JSON.stringify({ stage: "Deal Closed" }) }, adminCookie);
+  assert.equal(closed.status, 200);
+  assert.equal((closed.json as { item: { probabilityPct: number } }).item.probabilityPct, 100);
+  const deals = await api("/api/pipeline", {}, adminCookie);
+  assert.ok((deals.json as { items: Array<{ id: number }> }).items.some((d) => d.id === dealId));
+  const dealComment = await api(
+    "/api/comments",
+    { method: "POST", body: JSON.stringify({ entityType: "pipeline", entityId: dealId, body: "Pipeline comment" }) },
+    adminCookie
+  );
+  assert.equal(dealComment.status, 201);
+
   const commentRes = await api(
     "/api/comments",
     {
@@ -476,6 +509,9 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   assert.equal(csvRes.status, 200);
   assert.ok(csvRes.text.includes("SECTION,CODE,TITLE"));
   assert.ok(csvRes.text.includes("SRV-TEST-9901"));
+  assert.ok(csvRes.text.includes("Pipeline Deal,PIP-"), "pipeline section in the CSV");
+  const summary = await api("/api/reports", {}, adminCookie);
+  assert.equal((summary.json as { pipelineByStage: unknown[] }).pipelineByStage.length, 4);
 
   const digestRes = await api(
     "/api/reports",
@@ -490,6 +526,7 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   // Cleanup all test records
   await api(`/api/events/${eventId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/roles/${roleId}`, { method: "DELETE" }, adminCookie);
+  assert.equal((await api(`/api/pipeline/${dealId}`, { method: "DELETE" }, adminCookie)).status, 200);
   await api(`/api/poc/${pocId}`, { method: "DELETE" }, adminCookie);
   await api(`/api/implementations/${impId}`, { method: "DELETE" }, adminCookie);
   // Planned visits follow the service's PM amount and can't be deleted one by one
@@ -500,13 +537,13 @@ test("All modules CRUD, Comments, Event Reminder Alerting & Reporting CSV flow",
   await api(`/api/partners/${partnerId}`, { method: "DELETE" }, adminCookie);
 });
 
-test("Corrective: resolution detail, activity history, attachments", async () => {
+test("Corrective: resolution detail, activity history", async () => {
   const adminCookie = await loginAs(ADMIN_EMAIL);
 
-  const setup = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 1, label: "Attach" });
+  const setup = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 1, label: "History" });
   const created = await api(
     "/api/maintenance/corrective",
-    { method: "POST", body: JSON.stringify(cmTicket(setup.correctiveRecordId!, 1, { title: "Attachment flow test" })) },
+    { method: "POST", body: JSON.stringify(cmTicket(setup.correctiveRecordId!, 1, { title: "History flow test" })) },
     adminCookie
   );
   assert.equal(created.status, 201, JSON.stringify(created.json));
@@ -520,29 +557,6 @@ test("Corrective: resolution detail, activity history, attachments", async () =>
   const prio = await api(`/api/maintenance/corrective/${id}`, { method: "PATCH", body: JSON.stringify({ severity: "Critical" }) }, adminCookie);
   assert.equal(prio.status, 200);
 
-  // Upload, list, download, delete an attachment (database storage when Drive is not configured)
-  const form = new FormData();
-  form.set("entityType", "corrective");
-  form.set("entityId", String(id));
-  form.set("file", new Blob(["hello cm document"], { type: "text/plain" }), "cm-report.txt");
-  const upload = await fetch(`${BASE_URL}/api/attachments`, { method: "POST", body: form, headers: { cookie: adminCookie } });
-  assert.equal(upload.status, 201);
-  const attId = ((await upload.json()) as { item: { id: number } }).item.id;
-
-  const blocked = new FormData();
-  blocked.set("entityType", "corrective");
-  blocked.set("entityId", String(id));
-  blocked.set("file", new Blob(["<script>"], { type: "text/html" }), "evil.html");
-  const blockedRes = await fetch(`${BASE_URL}/api/attachments`, { method: "POST", body: blocked, headers: { cookie: adminCookie } });
-  assert.equal(blockedRes.status, 400);
-
-  const list = await api(`/api/attachments?entityType=corrective&entityId=${id}`, {}, adminCookie);
-  assert.equal((list.json as { items: unknown[] }).items.length, 1);
-
-  const download = await api(`/api/attachments/${attId}`, {}, adminCookie);
-  assert.equal(download.status, 200);
-  assert.equal(download.text, "hello cm document");
-
   const resolved = await api(
     `/api/maintenance/corrective/${id}`,
     { method: "PATCH", body: JSON.stringify({ status: "Resolved", resolutionDetail: "Replaced the faulty SFP" }) },
@@ -552,7 +566,7 @@ test("Corrective: resolution detail, activity history, attachments", async () =>
 
   const history = await api(`/api/activities?entityType=corrective&entityId=${id}`, {}, adminCookie);
   const categories = (history.json as { items: Array<{ category: string }> }).items.map((a) => a.category);
-  for (const expected of ["Ticket Logged", "Priority Change", "Attachment Added", "Resolution"]) {
+  for (const expected of ["Ticket Logged", "Priority Change", "Resolution"]) {
     assert.ok(categories.includes(expected), `activity "${expected}" missing: ${categories.join(", ")}`);
   }
 
@@ -561,9 +575,6 @@ test("Corrective: resolution detail, activity history, attachments", async () =>
   assert.ok(sys);
   const sysDel = await api(`/api/activities/${sys.id}`, { method: "DELETE" }, adminCookie);
   assert.equal(sysDel.status, 400);
-
-  const attDel = await api(`/api/attachments/${attId}`, { method: "DELETE" }, adminCookie);
-  assert.equal(attDel.status, 200);
 
   // Delete moves the ticket to the Recycle Bin: its history is kept until it is purged.
   const cleanup = await api(`/api/maintenance/corrective/${id}`, { method: "DELETE" }, adminCookie);
@@ -674,20 +685,6 @@ test("Corrective: record tabs unlock in order, SLA default & breach alert, resol
   assert.equal((await patch(`/api/services/${setup.serviceId}`, { cmCount: 5 })).status, 200);
   const grown = (await api(`/api/maintenance/corrective/records/${recordId}`, {}, adminCookie)).json as { slots: unknown[] };
   assert.equal(grown.slots.length, 5, "raising the CM amount adds tabs");
-
-  // Preview: text is served inline, other types always download
-  const cfg = await api("/api/attachments/config", {}, adminCookie);
-  assert.equal(cfg.status, 200);
-  const form = new FormData();
-  form.set("entityType", "corrective");
-  form.set("entityId", String(id));
-  form.set("file", new Blob(["preview me"], { type: "text/plain" }), "notes.txt");
-  const up = await fetch(`${BASE_URL}/api/attachments`, { method: "POST", body: form, headers: { cookie: adminCookie } });
-  const attId = ((await up.json()) as { item: { id: number } }).item.id;
-  const inline = await api(`/api/attachments/${attId}?inline=1`, {}, adminCookie);
-  assert.match(inline.res.headers.get("content-disposition") ?? "", /^inline/);
-  const download = await api(`/api/attachments/${attId}`, {}, adminCookie);
-  assert.match(download.res.headers.get("content-disposition") ?? "", /^attachment/);
 
   // Tickets are deleted from the last one back
   assert.equal((await api(`/api/maintenance/corrective/${id}`, { method: "DELETE" }, adminCookie)).status, 400);
@@ -958,7 +955,7 @@ test("Implementations: blocker alert, reminder & late alert, Go-Live with handov
   for (const id of [lateId, soonId]) assert.equal((await api(`/api/implementations/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
 });
 
-test("POC: decision guard, review alerts, extend, approve", async () => {
+test("POC: decision guard, review alerts, extend, approve → pipeline deal", async () => {
   const adminCookie = await loginAs(ADMIN_EMAIL);
   const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) }, adminCookie);
   const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -983,17 +980,19 @@ test("POC: decision guard, review alerts, extend, approve", async () => {
   assert.equal(extItem.extendedCount, 1);
   assert.equal(extItem.overdueNotifiedAt, null);
 
-  const ok = await post(`/api/poc/${id}/decide`, { outcome: "Success", evaluationScore: 96, decisionNotes: "All criteria met" });
+  const ok = await post(`/api/poc/${id}/decide`, { outcome: "Success", evaluationScore: 96, decisionNotes: "All criteria met", createDeal: true, dealValueIdr: 250_000_000 });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
-  const { item } = ok.json as { item: { status: string; outcome: string } };
+  const { item, deal } = ok.json as { item: { status: string; outcome: string }; deal: { id: number; dealCode: string } };
   assert.equal(item.status, "Approved");
   assert.equal(item.outcome, "Success");
+  assert.ok(deal?.dealCode.startsWith("PIP-"));
   assert.equal((await post(`/api/poc/${id}/decide`, { outcome: "Dropped", evaluationScore: 0, decisionNotes: "too late" })).status, 400);
 
   const history = await api(`/api/activities?entityType=poc&entityId=${id}`, {}, adminCookie);
   const cats = (history.json as { items: Array<{ category: string }> }).items.map((a) => a.category);
-  for (const c of ["POC Created", "Overdue", "Decision: Extended", "Decision: Success"]) assert.ok(cats.includes(c), `missing ${c}: ${cats.join(", ")}`);
+  for (const c of ["POC Created", "Overdue", "Decision: Extended", "Decision: Success", "Pipeline Deal"]) assert.ok(cats.includes(c), `missing ${c}: ${cats.join(", ")}`);
 
+  assert.equal((await api(`/api/pipeline/${deal.id}`, { method: "DELETE" }, adminCookie)).status, 200);
   assert.equal((await api(`/api/poc/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
 });
 
@@ -1180,4 +1179,151 @@ test("Service numbers: price breakdown, Service Type creates the records, status
   await call(`/api/products/${productId}`, "DELETE");
   await call(`/api/customers/${customerId}`, "DELETE");
   await call(`/api/partners/${partnerId}`, "DELETE");
+});
+
+test("Corrective: Update Ticket changes how many CM tickets a problem uses", async () => {
+  const adminCookie = await loginAs(ADMIN_EMAIL);
+  const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) }, adminCookie);
+  const setup = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 5, label: "Update" });
+  const recordId = setup.correctiveRecordId!;
+  type Ticket = { id: number; ticketCode: string; sequence: number; ticketsUsed: number; ticketsReason: string };
+  const detail = async () =>
+    (await api(`/api/maintenance/corrective/records/${recordId}`, {}, adminCookie)).json as { record: { used: number }; slots: Array<Slot<Ticket>> };
+  const update = (id: number, ticketsUsed: number, ticketsReason = "More sites turned out to be affected") =>
+    post(`/api/maintenance/corrective/${id}/tickets`, { ticketsUsed, ticketsReason });
+
+  const first = (await post("/api/maintenance/corrective", cmTicket(recordId, 1))).json as { item: Ticket };
+  const id = first.item.id;
+
+  // 1 → 3: CM 1–3 now belong to the ticket
+  const up = await update(id, 3);
+  assert.equal(up.status, 200, JSON.stringify(up.json));
+  assert.equal((up.json as { item: Ticket }).item.ticketsUsed, 3);
+  let d = await detail();
+  assert.deepEqual(d.slots.map((s) => s.item?.id ?? null), [id, id, id, null, null]);
+  assert.equal(d.record.used, 3);
+
+  assert.equal((await update(id, 6)).status, 400, "more than the CM amount");
+  assert.equal((await update(id, 2, "no")).status, 400, "a reason is required");
+  assert.equal((await update(id, 0)).status, 400, "at least 1 ticket");
+
+  // Fewer tickets while it is the last ticket: fine
+  assert.equal((await update(id, 2)).status, 200);
+  assert.equal((await detail()).record.used, 2);
+
+  // Resolve it; the next problem goes on CM 3
+  assert.equal(
+    (await api(`/api/maintenance/corrective/${id}`, { method: "PATCH", body: JSON.stringify({ status: "Resolved", resolutionDetail: "Fixed both sites" }) }, adminCookie)).status,
+    200
+  );
+  const second = await post("/api/maintenance/corrective", cmTicket(recordId, 3));
+  assert.equal(second.status, 201, JSON.stringify(second.json));
+  const secondId = (second.json as { item: Ticket }).item.id;
+
+  // The first ticket can no longer shrink (CM 3 follows it) or grow into CM 3
+  assert.equal((await update(id, 1)).status, 400, "a later ticket exists");
+  assert.equal((await update(id, 3)).status, 409, "CM 3 is used by the second ticket");
+  // Same count, new reason: allowed
+  assert.equal((await update(id, 2, "Two sites: Jakarta and Bandung")).status, 200);
+
+  // The second ticket can take the free tabs after it, up to the CM amount
+  assert.equal((await update(secondId, 3)).status, 200, "CM 3–5");
+  assert.equal((await update(secondId, 4)).status, 400, "only 3 tabs from CM 3");
+  d = await detail();
+  assert.deepEqual(d.slots.map((s) => s.item?.id ?? null), [id, id, secondId, secondId, secondId]);
+
+  const history = (await api(`/api/activities?entityType=corrective&entityId=${id}`, {}, adminCookie)).json as { items: Array<{ category: string; subject: string; body: string }> };
+  const changes = history.items.filter((a) => a.category === "Tickets Used");
+  assert.ok(changes.some((a) => a.subject.includes("1 → 3 (CM 1–3)") && a.body === "More sites turned out to be affected"), JSON.stringify(changes));
+  assert.ok(changes.some((a) => a.subject.includes("Reason for the 2 CM tickets used updated")));
+
+  // Viewers can't change it
+  const viewer = await createTempUser(adminCookie, "viewer");
+  const viewerCookie = await loginAs(viewer.email, viewer.password);
+  assert.equal((await api(`/api/maintenance/corrective/${id}/tickets`, { method: "POST", body: JSON.stringify({ ticketsUsed: 1, ticketsReason: "Viewer try" }) }, viewerCookie)).status, 403);
+  await api(`/api/users/${viewer.id}`, { method: "DELETE" }, adminCookie);
+
+  await dropMaintenanceService(adminCookie, setup);
+});
+
+test("Service numbers: CM Option Unlimited has no CM amount; a tab is added for each ticket", async () => {
+  const adminCookie = await loginAs(ADMIN_EMAIL);
+  const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) }, adminCookie);
+  const patch = (path: string, body: unknown) => api(path, { method: "PATCH", body: JSON.stringify(body) }, adminCookie);
+
+  // Standard (the default) still needs a CM amount; an unknown option is refused
+  const std = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 2, label: "Std" });
+  const services = (await api("/api/services", {}, adminCookie)).json as { items: Array<{ id: number; cmOption: string }> };
+  assert.equal(services.items.find((s) => s.id === std.serviceId)?.cmOption, "Standard");
+  assert.equal((await patch(`/api/services/${std.serviceId}`, { cmOption: "Gold" })).status, 400);
+
+  const setup = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 0, cmOption: "Unlimited", label: "Unlim" });
+  const recordId = setup.correctiveRecordId!;
+  assert.ok(recordId, "Corrective record created");
+  type Detail = { record: { used: number; quota: number; unlimited: boolean }; slots: Array<Slot<{ id: number }>> };
+  const detail = async () => (await api(`/api/maintenance/corrective/records/${recordId}`, {}, adminCookie)).json as Detail;
+
+  let d = await detail();
+  assert.equal(d.record.unlimited, true);
+  assert.equal(d.slots.length, 1, "one open tab to start with");
+
+  // A problem may use more tickets than any CM amount; the next tab appears after it
+  const first = await post("/api/maintenance/corrective", cmTicket(recordId, 1, { ticketsUsed: 7, ticketsReason: "Seven branch offices affected" }));
+  assert.equal(first.status, 201, JSON.stringify(first.json));
+  const firstId = (first.json as { item: { id: number } }).item.id;
+  d = await detail();
+  assert.equal(d.record.used, 7);
+  assert.equal(d.slots.length, 8);
+  assert.equal(d.slots[7].item, null);
+  assert.equal((await post(`/api/maintenance/corrective/${firstId}/tickets`, { ticketsUsed: 12, ticketsReason: "Five more branch offices" })).status, 200, "no quota");
+  assert.equal((await detail()).slots.length, 13);
+
+  // Back to Standard needs a CM amount that covers the tickets already used
+  assert.equal((await patch(`/api/services/${setup.serviceId}`, { cmOption: "Standard", cmCount: 5 })).status, 400);
+  const back = await patch(`/api/services/${setup.serviceId}`, { cmOption: "Standard", cmCount: 12 });
+  assert.equal(back.status, 200, JSON.stringify(back.json));
+  d = await detail();
+  assert.equal(d.record.unlimited, false);
+  assert.equal(d.record.quota, 12);
+
+  await dropMaintenanceService(adminCookie, setup);
+  await dropMaintenanceService(adminCookie, std);
+});
+
+test("Session: idle timeout set in Settings, keep-alive, expired sessions refused", async () => {
+  const adminCookie = await loginAs(ADMIN_EMAIL);
+  const put = (body: unknown) => api("/api/settings", { method: "PUT", body: JSON.stringify(body) }, adminCookie);
+  const settings = (await api("/api/settings", {}, adminCookie)).json as { session: { idleTimeoutMinutes: number } };
+  const original = settings.session.idleTimeoutMinutes;
+  assert.ok(original >= 15, `timeout: ${original}`);
+
+  const me = (await api("/api/auth/me", {}, adminCookie)).json as { session: { idleTimeoutMinutes: number } };
+  assert.equal(me.session.idleTimeoutMinutes, original);
+
+  assert.equal((await put({ session: { idleTimeoutMinutes: 45 } })).status, 400, "only the listed options");
+  assert.equal((await put({ session: { idleTimeoutMinutes: 120 } })).status, 200);
+  assert.equal(((await api("/api/auth/me", {}, adminCookie)).json as { session: { idleTimeoutMinutes: number } }).session.idleTimeoutMinutes, 120);
+
+  // Keep-alive: signed-in browsers report activity; anonymous calls are refused
+  const ping = await api("/api/auth/activity", { method: "POST" }, adminCookie);
+  assert.equal(ping.status, 200);
+  assert.equal((ping.json as { idleTimeoutMinutes: number }).idleTimeoutMinutes, 120);
+  assert.equal((await api("/api/auth/activity", { method: "POST" })).status, 401);
+
+  // Signed out: the keep-alive can't bring the session back
+  const other = await loginAs(ADMIN_EMAIL);
+  await api("/api/auth/logout", { method: "POST" }, other);
+  assert.equal((await api("/api/auth/activity", { method: "POST" }, other)).status, 401);
+
+  // Only Super Admins (settings:manage) change it
+  const viewer = await createTempUser(adminCookie, "viewer");
+  const viewerCookie = await loginAs(viewer.email, viewer.password);
+  assert.equal((await api("/api/settings", { method: "PUT", body: JSON.stringify({ session: { idleTimeoutMinutes: 15 } }) }, viewerCookie)).status, 403);
+  assert.equal((await api("/api/auth/activity", { method: "POST" }, viewerCookie)).status, 200);
+  // Pipeline is read-only for Viewers
+  assert.equal((await api("/api/pipeline", {}, viewerCookie)).status, 200);
+  assert.equal((await api("/api/pipeline", { method: "POST", body: JSON.stringify({ title: "Nope", description: "Viewer try" }) }, viewerCookie)).status, 403);
+  await api(`/api/users/${viewer.id}`, { method: "DELETE" }, adminCookie);
+
+  assert.equal((await put({ session: { idleTimeoutMinutes: original } })).status, 200);
 });

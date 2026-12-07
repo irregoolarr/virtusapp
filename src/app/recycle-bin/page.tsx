@@ -7,6 +7,7 @@ import { DetailList } from "@/components/grid/DetailPane";
 import { Mono } from "@/components/grid/cells";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 import { RECYCLE_BIN_DAYS } from "@/shared/constants";
 import type { RecycleBinItem, RecycleBinResponse } from "@/shared/types";
@@ -14,6 +15,7 @@ import type { RecycleBinItem, RecycleBinResponse } from "@/shared/types";
 export default function RecycleBinPage() {
   const { user, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [items, setItems] = useState<RecycleBinItem[]>([]);
   const [retentionDays, setRetentionDays] = useState(RECYCLE_BIN_DAYS);
   const [loading, setLoading] = useState(true);
@@ -70,9 +72,12 @@ export default function RecycleBinPage() {
 
   const purge = async (row: RecycleBinItem | null) => {
     if (!row || busy) return;
-    const ok = window.confirm(
-      `Delete ${row.code} permanently?\n\nIt can't be restored afterwards. Its Activity History, attachments and notes are deleted too.`
-    );
+    const ok = await confirm({
+      title: "Delete permanently",
+      message: `Delete ${row.code} permanently?\n\nIt can't be restored afterwards. Its Activity History and notes are deleted too.`,
+      tone: "danger",
+      confirmLabel: "Delete permanently",
+    });
     if (!ok) return;
     setBusy(true);
     try {
@@ -106,7 +111,7 @@ export default function RecycleBinPage() {
           <h1 className="text-[22px] font-bold text-[#2B3036]">Recycle Bin</h1>
           <p className="mt-1 text-[12.5px] text-[#6B7280]">
             Deleted records are kept for {retentionDays} days, then removed permanently. Restoring puts a record back with the same
-            code, Activity History, attachments and notes.
+            code, Activity History and notes.
           </p>
         </div>
         <DataGrid

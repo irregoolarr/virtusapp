@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { appSettings, db } from "@/db";
 import type { AuthenticatedUser } from "@/lib/auth";
 import { getSmtpConfig, sendAlertEmail } from "@/lib/mailer";
+import { SESSION_POLICY_KEY, clearSessionPolicyCache, getSessionTimeoutMinutes } from "@/lib/sessionPolicy";
 import { settingsUpdateSchema } from "@/shared/schemas";
 import type { z } from "zod";
 
@@ -29,13 +30,15 @@ async function upsertSetting(key: string, value: Record<string, unknown>) {
 
 /** Settings for the admin UI; the SMTP password is never sent back, only masked. */
 export async function getSettings() {
-  const [smtp, opsRow] = await Promise.all([
+  const [smtp, opsRow, idleTimeoutMinutes] = await Promise.all([
     getSmtpConfig(),
     db.select().from(appSettings).where(eq(appSettings.key, "ops_preferences")).limit(1),
+    getSessionTimeoutMinutes(),
   ]);
   return {
     smtp: { ...smtp, pass: smtp.pass ? MASK : "", hasPassword: Boolean(smtp.pass) },
     ops: opsRow[0]?.value ?? DEFAULT_OPS,
+    session: { idleTimeoutMinutes },
   };
 }
 
@@ -47,6 +50,10 @@ export async function updateSettings(d: z.output<typeof settingsUpdateSchema>): 
     await upsertSetting("smtp_config", { ...d.smtp, pass });
   }
   if (d.ops) await upsertSetting("ops_preferences", d.ops);
+  if (d.session) {
+    await upsertSetting(SESSION_POLICY_KEY, d.session);
+    clearSessionPolicyCache();
+  }
 }
 
 export async function sendTestAlert(actor: AuthenticatedUser, recipient?: string) {

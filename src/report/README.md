@@ -53,10 +53,11 @@ frame.contentWindow.postMessage({ type: 'cm:setEditable', value: false }, '*');
 frame.contentWindow.postMessage({ type: 'cm:guides', value: true }, '*');     // outline every editable field
 frame.contentWindow.postMessage({ type: 'cm:highlight', targets }, '*');     // mark missing values in red
 frame.contentWindow.postMessage({ type: 'cm:focus', target }, '*');          // scroll to one of them
+frame.contentWindow.postMessage({ type: 'cm:setLocked', keys }, '*');        // fixed text: not editable, reset to the template wording
 // target: { kind: 'field', key } | { kind: 'table', table } | { kind: 'cell', table, row, col }
 window.addEventListener('message', e => {
-  if (e.data?.type === 'cm:change') save(e.data.data);         // also: 'cm:ready'
-});
+  if (e.data?.type === 'cm:change') save(e.data.data);         // also: 'cm:ready', and 'cm:activity' (at most every 15 s
+});                                                              // while the user works in the frame: keeps the session alive)
 ```
 
 Images are stored inside the JSON as data URLs, downscaled to 1800 px on upload and always re-encoded as PNG

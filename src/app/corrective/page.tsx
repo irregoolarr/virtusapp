@@ -30,7 +30,7 @@ const SLA_TONE: Record<SlaState, "critical" | "high" | "normal" | "low" | "done"
 
 /**
  * Corrective Maintenance: one record per Service Number that includes Corrective (created from the
- * service). Opening a record shows General Info | Corrective 1 … N on a full page.
+ * service). Opening a record shows General Info | CM 1 … N on a full page.
  */
 export default function CorrectivePage() {
   const { user } = useAuth();
@@ -96,7 +96,7 @@ export default function CorrectivePage() {
       value: (r) => r.used,
       render: (r) => (
         <span className="tabular-nums">
-          {r.used} / {r.quota} logged
+          {r.used} / {r.unlimited ? "∞" : r.quota} logged
         </span>
       ),
     },
@@ -105,11 +105,11 @@ export default function CorrectivePage() {
       header: "Current Ticket",
       width: 230,
       wrap: true,
-      value: (r) => (r.current ? `Corrective ${r.current.sequence} · ${r.current.title}` : ""),
+      value: (r) => (r.current ? `CM ${r.current.sequence} · ${r.current.title}` : ""),
       render: (r) =>
         r.current ? (
           <span>
-            <span className="text-[#6B7280]">Corrective {r.current.sequence} · </span>
+            <span className="text-[#6B7280]">CM {r.current.sequence} · </span>
             {r.current.title}
           </span>
         ) : (

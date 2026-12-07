@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
-import { useAuth } from "@/components/AuthProvider";
+import { SIGNED_OUT_NOTICE_KEY, useAuth } from "@/components/AuthProvider";
 
 /** Page to return to after signing in (set when a session expired); only same-site paths. */
 function returnPath(): string {
@@ -22,7 +22,21 @@ export default function LoginPage() {
   const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [showSsoNotice, setShowSsoNotice] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Why the last session ended (idle timeout), shown once.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(SIGNED_OUT_NOTICE_KEY);
+      if (saved) {
+        setNotice(saved);
+        sessionStorage.removeItem(SIGNED_OUT_NOTICE_KEY);
+      }
+    } catch {
+      // storage blocked
+    }
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -32,6 +46,7 @@ export default function LoginPage() {
 
   const signIn = async (targetEmail: string, targetPass: string) => {
     setError("");
+    setNotice("");
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -157,6 +172,12 @@ export default function LoginPage() {
             {showForgotHelp && (
               <div className="rounded-[8px] border border-[#E4E4E7] bg-[#F4F4F5] px-3 py-2.5 text-[12px] leading-relaxed text-[#52525B]">
                 Contact your administrator to reset your password in User Management.
+              </div>
+            )}
+
+            {notice && !error && (
+              <div className="rounded-[8px] bg-[#FFF8E6] border border-[#F0D58C] px-3 py-2 text-[12.5px] text-[#7A5A00]">
+                {notice}
               </div>
             )}
 

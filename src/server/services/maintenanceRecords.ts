@@ -1,7 +1,8 @@
 // Corrective / Preventive records: one per Service Number and kind, created from the service
 // (serviceAssignments.ts). A record page shows General Info (the Service Number it belongs to) and a
-// tab per ticket / visit — Corrective 1..N, Preventive 1..N, where N is the CM / PM amount on the
-// service. A tab is locked until the one before it is finished (Resolved / Closed, or Completed).
+// tab per ticket / visit — CM 1..N, Preventive 1..N, where N is the CM / PM amount on the service
+// (CM Option Unlimited: the tabs used so far plus one). A tab is locked until the one before it is
+// finished (Resolved / Closed, or Completed).
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
@@ -16,7 +17,7 @@ import {
   users,
 } from "@/db";
 import { badRequest, notFound, serialize } from "@/server/http";
-import { MAINTENANCE_RECORD_PREFIX, isCorrectiveDone, type MaintenanceKind, type ServiceType } from "@/shared/constants";
+import { MAINTENANCE_RECORD_PREFIX, isCorrectiveDone, isUnlimitedCm, type MaintenanceKind, type ServiceType } from "@/shared/constants";
 import { maintenanceRecordUpdateSchema } from "@/shared/schemas";
 import type {
   CorrectiveItem,
@@ -71,6 +72,7 @@ async function recordBases(where: SQL | undefined): Promise<MaintenanceRecordBas
       kind: record.kind as MaintenanceKind,
       assigneeName,
       quota: (record.kind === "corrective" ? service.cmCount : service.pmCount) ?? 0,
+      unlimited: record.kind === "corrective" && isUnlimitedCm(service.cmOption),
       service: { ...presentService(service), ...refs },
     })
   );
@@ -84,6 +86,15 @@ async function recordBase(id: number, kind: MaintenanceKind): Promise<Maintenanc
 
 /** How many tabs an item fills: a Corrective ticket can use several CM tickets. */
 const spanOf = (item: { ticketsUsed?: number | null }) => Math.max(1, item.ticketsUsed ?? 1);
+
+/** Last tab the items fill (0 when there are none). */
+const lastTabOf = (items: Array<{ sequence: number | null; ticketsUsed?: number | null }>) =>
+  items.reduce((n, t) => Math.max(n, (t.sequence ?? 0) + spanOf(t) - 1), 0);
+
+/** CM Option Unlimited: the tabs used so far plus one free tab for the next problem. */
+function withQuota<B extends MaintenanceRecordBase>(base: B, items: Array<{ sequence: number | null; ticketsUsed?: number | null }>): B {
+  return base.unlimited ? { ...base, quota: lastTabOf(items) + 1 } : base;
+}
 
 /** How far a record has got: tabs used, tabs finished, and the item being worked on now. */
 function progress<T extends { sequence: number | null; ticketsUsed?: number | null }>(items: T[], done: (t: T) => boolean) {
@@ -138,7 +149,10 @@ export async function listCorrectiveRecords(): Promise<CorrectiveRecordItem[]> {
     listCorrective(sql`${correctiveMaintenances.recordId} is not null`),
   ]);
   const byRecord = groupByRecord(tickets);
-  return bases.map((base) => ({ ...base, ...progress(byRecord.get(base.id) ?? [], ticketDone) }));
+  return bases.map((base) => {
+    const items = byRecord.get(base.id) ?? [];
+    return { ...withQuota(base, items), ...progress(items, ticketDone) };
+  });
 }
 
 export async function listPreventiveRecords(): Promise<PreventiveRecordItem[]> {
@@ -151,8 +165,8 @@ export async function listPreventiveRecords(): Promise<PreventiveRecordItem[]> {
 }
 
 export async function getCorrectiveRecord(id: number): Promise<CorrectiveRecordDetail> {
-  const base = await recordBase(id, "corrective");
   const listed = await listCorrective(eq(correctiveMaintenances.recordId, id));
+  const base = withQuota(await recordBase(id, "corrective"), listed);
   const reports = await reportMetas(listed.map((t) => t.id));
   const tickets: CorrectiveItem[] = listed.map((t) => ({ ...t, report: reports.get(t.id) ?? null }));
   return { record: { ...base, ...progress(tickets, ticketDone) }, slots: slots(base.quota, tickets, ticketDone) };
@@ -207,16 +221,23 @@ export async function ensureRecord(kind: MaintenanceKind, service: ServiceRow): 
 /**
  * The PM / CM amount on a service can't drop below what its records already use: a logged
  * Corrective ticket, or a Preventive visit that is under way or done, keeps its tab.
- * (Unticking the type itself is allowed: the record and its history stay.)
+ * (Unticking the type itself is allowed: the record and its history stay. CM Option Unlimited has no
+ * CM amount to check.)
  */
-export async function checkAmountsAgainstRecords(serviceId: number, types: readonly ServiceType[], pmCount: number, cmCount: number): Promise<void> {
-  if (types.includes("Corrective")) {
+export async function checkAmountsAgainstRecords(
+  serviceId: number,
+  types: readonly ServiceType[],
+  pmCount: number,
+  cmCount: number,
+  cmUnlimited = false
+): Promise<void> {
+  if (types.includes("Corrective") && !cmUnlimited) {
     const [{ used }] = await db
       .select({ used: sql<number>`coalesce(max(${correctiveMaintenances.sequence} + coalesce(${correctiveMaintenances.ticketsUsed}, 1) - 1), 0)::int` })
       .from(correctiveMaintenances)
       .innerJoin(maintenanceRecords, eq(correctiveMaintenances.recordId, maintenanceRecords.id))
       .where(eq(maintenanceRecords.serviceNumberId, serviceId));
-    if (used > cmCount) throw badRequest(`Corrective ${used} is already used, so the CM amount can't be lower than ${used}`);
+    if (used > cmCount) throw badRequest(`CM ${used} is already used, so the CM amount can't be lower than ${used}`);
   }
   if (types.includes("Preventive")) {
     const [{ used }] = await db

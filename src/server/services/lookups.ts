@@ -5,6 +5,7 @@ import {
   customers,
   db,
   events,
+  pipelineDeals,
   preventiveMaintenances,
   products,
   roles,
@@ -18,7 +19,7 @@ import type { LookupsData } from "@/shared/types";
 const count = sql<number>`count(*)::int`;
 
 export async function getLookups(): Promise<LookupsData> {
-  const [customerRows, partnerRows, productRows, serviceRows, userRows, roleRows, cmOpen, pmOpen, evtScheduled] =
+  const [customerRows, partnerRows, productRows, serviceRows, userRows, roleRows, cmOpen, pmOpen, dealOpen, evtScheduled] =
     await Promise.all([
       db.select({ id: customers.id, name: customers.name, code: customers.code }).from(customers).orderBy(asc(customers.name)),
       db
@@ -53,6 +54,7 @@ export async function getLookups(): Promise<LookupsData> {
       db.select({ count }).from(correctiveMaintenances).where(sql`${correctiveMaintenances.status} NOT IN ('Resolved', 'Closed')`),
       // Only the visit that is up next on each record counts; later planned visits wait their turn.
       db.select({ count }).from(preventiveMaintenances).where(sql`${preventiveMaintenances.status} != 'Completed' and ${isCurrentVisit}`),
+      db.select({ count }).from(pipelineDeals).where(sql`${pipelineDeals.stage} != 'Deal Closed'`),
       db.select({ count }).from(events).where(eq(events.status, "Scheduled")),
     ]);
 
@@ -66,6 +68,7 @@ export async function getLookups(): Promise<LookupsData> {
     badges: {
       corrective: cmOpen[0]?.count ?? 0,
       preventive: pmOpen[0]?.count ?? 0,
+      pipeline: dealOpen[0]?.count ?? 0,
       events: evtScheduled[0]?.count ?? 0,
     },
   };

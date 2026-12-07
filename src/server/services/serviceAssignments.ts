@@ -12,7 +12,7 @@
 // other permissions the person saving the service has.
 import { eq } from "drizzle-orm";
 import { db, implementations, serviceNumbers } from "@/db";
-import { IMPLEMENTATION_DEFAULT_MILESTONES, type ServiceType } from "@/shared/constants";
+import { IMPLEMENTATION_DEFAULT_MILESTONES, isUnlimitedCm, type ServiceType } from "@/shared/constants";
 import { implementationCreateSchema } from "@/shared/schemas";
 import { spreadVisitDates } from "@/shared/serviceRules";
 import type { ServiceAssignment } from "@/shared/types";
@@ -106,7 +106,8 @@ export async function assignToMenus(
       const { record, created } = await ensureRecord("corrective", service);
       if (created) {
         const count = service.cmCount ?? 0;
-        assigned.push({ menu: "Corrective", code: `${record.recordCode} (${count} ticket${count === 1 ? "" : "s"})` });
+        const tickets = isUnlimitedCm(service.cmOption) ? "unlimited tickets" : `${count} ticket${count === 1 ? "" : "s"}`;
+        assigned.push({ menu: "Corrective", code: `${record.recordCode} (${tickets})` });
       } else {
         notes.push(`${service.serviceNumber} already has Corrective record ${record.recordCode}.`);
       }

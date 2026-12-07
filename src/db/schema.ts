@@ -15,7 +15,7 @@ import {
 import type { ServiceType } from "../shared/constants";
 import type { CmReportData } from "../shared/cmReport";
 
-/** Raw file bytes (used only when Google Drive storage is not configured). */
+/** Raw file bytes (the generated CM report PDFs). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType() {
     return "bytea";
@@ -74,6 +74,8 @@ export const sessions = pgTable("sessions", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at").notNull(),
+  /** Last activity in the browser (sign-in, or the app's keep-alive while the user is active). */
+  lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -141,6 +143,8 @@ export const serviceNumbers = pgTable("service_numbers", {
    */
   serviceTypes: jsonb("service_types").$type<ServiceType[]>().default([]),
   slaTier: varchar("sla_tier", { length: 60 }).notNull().default("24x7 Platinum"),
+  /** Standard | Managed Service | Unlimited (no CM amount: as many Corrective tickets as needed). */
+  cmOption: varchar("cm_option", { length: 32 }).notNull().default("Standard"),
   /** Kept in step with endDate (Active → Expiring Soon → Expired), never typed in. */
   status: varchar("status", { length: 40 }).notNull().default("Active"),
   /**
@@ -218,7 +222,6 @@ export const correctiveMaintenances = pgTable("corrective_maintenances", {
   }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
-  attachmentCount: integer("attachment_count").notNull().default(0),
   /** The Corrective record this ticket belongs to, and its tab number (Corrective 1, 2, ...). */
   recordId: integer("record_id").references(() => maintenanceRecords.id, { onDelete: "cascade" }),
   sequence: integer("sequence"),
@@ -274,7 +277,6 @@ export const preventiveMaintenances = pgTable("preventive_maintenances", {
   }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
-  attachmentCount: integer("attachment_count").notNull().default(0),
   /** The Preventive record this visit belongs to, and its tab number (Preventive 1, 2, ...). */
   recordId: integer("record_id").references(() => maintenanceRecords.id, { onDelete: "cascade" }),
   sequence: integer("sequence"),
@@ -304,7 +306,6 @@ export const implementations = pgTable("implementations", {
   }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   leadUserId: integer("lead_user_id").references(() => users.id, { onDelete: "set null" }),
-  attachmentCount: integer("attachment_count").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -329,7 +330,23 @@ export const pocRecords = pgTable("poc_records", {
   partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   leadUserId: integer("lead_user_id").references(() => users.id, { onDelete: "set null" }),
-  attachmentCount: integer("attachment_count").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const pipelineDeals = pgTable("pipeline_deals", {
+  id: serial("id").primaryKey(),
+  dealCode: varchar("deal_code", { length: 40 }).notNull().unique(),
+  title: varchar("title", { length: 180 }).notNull(),
+  description: text("description").notNull(),
+  stage: varchar("stage", { length: 32 }).notNull().default("Contacted"),
+  dealValueIdr: rupiah("deal_value_idr"),
+  probabilityPct: integer("probability_pct").notNull().default(25),
+  expectedCloseDate: timestamp("expected_close_date"),
+  customerId: integer("customer_id").references(() => customers.id, { onDelete: "set null" }),
+  partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
+  productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
+  ownerId: integer("owner_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -389,7 +406,7 @@ export const appSettings = pgTable("app_settings", {
 
 /**
  * Timeline of a record: notes, outgoing emails, status / priority / assignment
- * changes and attachment uploads. System entries are kept for audit.
+ * changes. System entries are kept for audit.
  */
 export const activities = pgTable(
   "activities",
@@ -397,7 +414,7 @@ export const activities = pgTable(
     id: serial("id").primaryKey(),
     entityType: varchar("entity_type", { length: 32 }).notNull(),
     entityId: integer("entity_id").notNull(),
-    type: varchar("type", { length: 24 }).notNull(), // Email | Note | Update | Attachment
+    type: varchar("type", { length: 24 }).notNull(), // Email | Note | Update
     category: varchar("category", { length: 48 }).notNull(), // Outgoing Email | Status Change | ...
     subject: varchar("subject", { length: 300 }).notNull(),
     body: text("body").notNull().default(""),
@@ -408,30 +425,10 @@ export const activities = pgTable(
   (t) => [index("activities_entity_idx").on(t.entityType, t.entityId)]
 );
 
-/** Files attached to a record. Stored in Google Drive when configured, else in the database. */
-export const attachments = pgTable(
-  "attachments",
-  {
-    id: serial("id").primaryKey(),
-    entityType: varchar("entity_type", { length: 32 }).notNull(),
-    entityId: integer("entity_id").notNull(),
-    fileName: varchar("file_name", { length: 255 }).notNull(),
-    mimeType: varchar("mime_type", { length: 150 }).notNull(),
-    sizeBytes: integer("size_bytes").notNull(),
-    storage: varchar("storage", { length: 16 }).notNull(), // drive | database
-    driveFileId: varchar("drive_file_id", { length: 128 }),
-    driveLink: text("drive_link"),
-    content: bytea("content"),
-    uploadedById: integer("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-  },
-  (t) => [index("attachments_entity_idx").on(t.entityType, t.entityId)]
-);
-
 /**
  * Recycle Bin: a deleted record (plus rows its delete cascaded to) saved as exact JSON
- * copies, so it can be restored with the same id and code. Its Activity History,
- * attachments and notes stay in place until the entry is purged.
+ * copies, so it can be restored with the same id and code. Its Activity History and
+ * notes stay in place until the entry is purged.
  */
 export const deletedRecords = pgTable(
   "deleted_records",

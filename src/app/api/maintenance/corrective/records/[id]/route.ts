@@ -2,7 +2,7 @@ import { idParam, parseBody, route } from "@/server/http";
 import { getCorrectiveRecord, updateRecord } from "@/server/services/maintenanceRecords";
 import { maintenanceRecordUpdateSchema } from "@/shared/schemas";
 
-/** The record with its Service Number (General Info) and its tabs (Corrective 1..N). */
+/** The record with its Service Number (General Info) and its tabs (CM 1..N). */
 export const GET = route("maintenance:read", async ({ params }) => getCorrectiveRecord(idParam(params)));
 
 /** General Info: default engineer and notes. */

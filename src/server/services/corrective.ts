@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, ne, notInArray, sql, type SQL } from "drizzle-orm";
 import {
   businessPartners,
   correctiveMaintenances,
@@ -11,8 +11,8 @@ import {
 } from "@/db";
 import { ApiError, badRequest, definedFields, notFound, serialize } from "@/server/http";
 import type { CorrectiveItem } from "@/shared/types";
-import { closeSchema, correctiveCreateSchema, correctiveUpdateSchema, reopenSchema, resolveSchema } from "@/shared/schemas";
-import { CM_CATEGORIES, CORRECTIVE_DONE_STAGES, isCorrectiveDone } from "@/shared/constants";
+import { closeSchema, correctiveCreateSchema, correctiveTicketsSchema, correctiveUpdateSchema, reopenSchema, resolveSchema } from "@/shared/schemas";
+import { CM_CATEGORIES, CORRECTIVE_DONE_STAGES, isCorrectiveDone, isUnlimitedCm } from "@/shared/constants";
 import { defaultSlaDue, formatDuration } from "@/shared/sla";
 import { formatForEmail } from "@/lib/utils";
 import type { z } from "zod";
@@ -73,10 +73,10 @@ export async function getTicket(id: number): Promise<CorrectiveRow> {
   return row;
 }
 
-/** "Corrective 3" or "Corrective 3–4" when the problem used two tickets. */
+/** "CM 3" or "CM 3–4" when the problem used two tickets. */
 export function tabLabel(sequence: number | null, ticketsUsed: number | null): string {
   const n = Math.max(1, ticketsUsed ?? 1);
-  return sequence ? (n > 1 ? `Corrective ${sequence}–${sequence + n - 1}` : `Corrective ${sequence}`) : "Corrective";
+  return sequence ? (n > 1 ? `CM ${sequence}–${sequence + n - 1}` : `CM ${sequence}`) : "CM";
 }
 
 // ---- Validation --------------------------------------------------------------
@@ -100,13 +100,63 @@ async function ticketCovering(recordId: number, sequence: number) {
   return row ?? null;
 }
 
-/** Corrective k can only be worked on once the ticket on tab k-1 is resolved or closed. */
+/** CM k can only be worked on once the ticket on tab k-1 is resolved or closed. */
 export async function assertUnlocked(recordId: number | null, sequence: number | null): Promise<void> {
   if (!recordId || !sequence || sequence <= 1) return;
   const previous = await ticketCovering(recordId, sequence - 1);
   if (!previous || !isCorrectiveDone(previous.status)) {
-    throw badRequest(`Corrective ${sequence} is locked until Corrective ${sequence - 1} is resolved or closed`);
+    throw badRequest(`CM ${sequence} is locked until CM ${sequence - 1} is resolved or closed`);
   }
+}
+
+/** The Corrective record and its service, for the CM amount checks. */
+async function correctiveRecord(recordId: number) {
+  const [found] = await db
+    .select({ record: maintenanceRecords, service: serviceNumbers })
+    .from(maintenanceRecords)
+    .innerJoin(serviceNumbers, eq(maintenanceRecords.serviceNumberId, serviceNumbers.id))
+    .where(and(eq(maintenanceRecords.id, recordId), eq(maintenanceRecords.kind, "corrective")))
+    .limit(1);
+  if (!found) throw badRequest("Corrective record not found");
+  return found;
+}
+
+/**
+ * Tabs first..last must be within the CM amount (no limit with CM Option Unlimited) and not used by
+ * another ticket of the record.
+ */
+async function checkTabsFree(
+  service: typeof serviceNumbers.$inferSelect,
+  recordId: number,
+  first: number,
+  last: number,
+  exceptTicketId?: number
+): Promise<void> {
+  if (!isUnlimitedCm(service.cmOption)) {
+    const quota = service.cmCount ?? 0;
+    if (first > quota) {
+      throw badRequest(
+        `${service.serviceNumber} allows ${quota} corrective ticket${quota === 1 ? "" : "s"}. Raise the CM amount on the Service Number to log CM ${first}.`
+      );
+    }
+    if (last > quota) {
+      const left = quota - first + 1;
+      throw badRequest(`Only ${left} CM ticket${left === 1 ? " is" : "s are"} available from CM ${first} (the CM amount on ${service.serviceNumber} is ${quota}).`);
+    }
+  }
+  const [taken] = await db
+    .select({ ticketCode: correctiveMaintenances.ticketCode, sequence: correctiveMaintenances.sequence })
+    .from(correctiveMaintenances)
+    .where(
+      and(
+        eq(correctiveMaintenances.recordId, recordId),
+        lte(correctiveMaintenances.sequence, last),
+        sql`${lastTab} >= ${first}`,
+        exceptTicketId === undefined ? undefined : ne(correctiveMaintenances.id, exceptTicketId)
+      )
+    )
+    .limit(1);
+  if (taken) throw new ApiError(409, `CM ${Math.max(first, taken.sequence ?? first)} is already used by ${taken.ticketCode}`);
 }
 
 // ---- Create / update / delete ---------------------------------------------------
@@ -120,33 +170,8 @@ export async function createCorrective(d: CreateInput, actorId: number) {
   requireResolution(d.status, d.resolutionDetail);
   checkCategory(CM_CATEGORIES, d.category, d.subcategory);
 
-  const [found] = await db
-    .select({ record: maintenanceRecords, service: serviceNumbers })
-    .from(maintenanceRecords)
-    .innerJoin(serviceNumbers, eq(maintenanceRecords.serviceNumberId, serviceNumbers.id))
-    .where(and(eq(maintenanceRecords.id, d.recordId), eq(maintenanceRecords.kind, "corrective")))
-    .limit(1);
-  if (!found) throw badRequest("Corrective record not found");
-  const { record, service } = found;
-  const quota = service.cmCount ?? 0;
-  const last = d.sequence + d.ticketsUsed - 1;
-  if (d.sequence > quota) {
-    throw badRequest(
-      `${service.serviceNumber} allows ${quota} corrective ticket${quota === 1 ? "" : "s"}. Raise the CM amount on the Service Number to log Corrective ${d.sequence}.`
-    );
-  }
-  if (last > quota) {
-    const left = quota - d.sequence + 1;
-    throw badRequest(
-      `Only ${left} CM ticket${left === 1 ? " is" : "s are"} available from Corrective ${d.sequence} (the CM amount on ${service.serviceNumber} is ${quota}).`
-    );
-  }
-  const [taken] = await db
-    .select({ ticketCode: correctiveMaintenances.ticketCode, sequence: correctiveMaintenances.sequence })
-    .from(correctiveMaintenances)
-    .where(and(eq(correctiveMaintenances.recordId, record.id), lte(correctiveMaintenances.sequence, last), sql`${lastTab} >= ${d.sequence}`))
-    .limit(1);
-  if (taken) throw new ApiError(409, `Corrective ${Math.max(d.sequence, taken.sequence ?? d.sequence)} is already used by ${taken.ticketCode}`);
+  const { record, service } = await correctiveRecord(d.recordId);
+  await checkTabsFree(service, record.id, d.sequence, d.sequence + d.ticketsUsed - 1);
   await assertUnlocked(record.id, d.sequence);
 
   const now = new Date();
@@ -182,7 +207,7 @@ export async function createCorrective(d: CreateInput, actorId: number) {
     .returning()
     .catch((err) => {
       const e = err as { code?: string; cause?: { code?: string } };
-      if ((e?.code ?? e?.cause?.code) === "23505") throw new ApiError(409, `Corrective ${d.sequence} was just logged by someone else`);
+      if ((e?.code ?? e?.cause?.code) === "23505") throw new ApiError(409, `CM ${d.sequence} was just logged by someone else`);
       throw err;
     });
 
@@ -248,6 +273,55 @@ export async function updateCorrective(id: number, d: UpdateInput, actorId: numb
   return serialize(updated);
 }
 
+/**
+ * Update Ticket: change how many CM tickets a logged problem uses (e.g. 1 → 2 when it turns out to need
+ * a second repair). More tickets take the free tabs right after it, within the CM amount. Fewer is only
+ * possible while no ticket comes after it, so the tabs stay in order.
+ */
+export async function updateTicketsUsed(id: number, d: z.output<typeof correctiveTicketsSchema>, actorId: number) {
+  const before = await getTicket(id);
+  if (!before.recordId || !before.sequence) throw badRequest(`${before.ticketCode} is not on a Corrective record`);
+  await assertUnlocked(before.recordId, before.sequence);
+  const was = Math.max(1, before.ticketsUsed ?? 1);
+  const { service } = await correctiveRecord(before.recordId);
+
+  if (d.ticketsUsed < was) {
+    const [later] = await db
+      .select({ ticketCode: correctiveMaintenances.ticketCode, sequence: correctiveMaintenances.sequence })
+      .from(correctiveMaintenances)
+      .where(and(eq(correctiveMaintenances.recordId, before.recordId), gt(correctiveMaintenances.sequence, before.sequence)))
+      .orderBy(correctiveMaintenances.sequence)
+      .limit(1);
+    if (later) {
+      throw badRequest(`${later.ticketCode} (CM ${later.sequence}) comes after this ticket, so it can't use fewer tickets: CM tabs stay in order`);
+    }
+  }
+  if (d.ticketsUsed > was) {
+    await checkTabsFree(service, before.recordId, before.sequence, before.sequence + d.ticketsUsed - 1, before.id);
+  }
+
+  const [updated] = await db
+    .update(correctiveMaintenances)
+    .set({ ticketsUsed: d.ticketsUsed, ticketsReason: d.ticketsReason, updatedAt: new Date() })
+    .where(eq(correctiveMaintenances.id, id))
+    .returning();
+  if (!updated) throw notFound();
+
+  await logActivity({
+    entityType: ENTITY,
+    entityId: id,
+    type: "Update",
+    category: "Tickets Used",
+    subject:
+      d.ticketsUsed === was
+        ? `${updated.ticketCode} - Reason for the ${was} CM ticket${was === 1 ? "" : "s"} used updated`
+        : `${updated.ticketCode} - CM tickets used: ${was} → ${d.ticketsUsed} (${tabLabel(before.sequence, d.ticketsUsed)})`,
+    body: d.ticketsReason,
+    actorId,
+  });
+  return serialize(updated);
+}
+
 /** Activity History + notification emails for meaningful changes made in the edit form. */
 async function recordChanges(before: CorrectiveRow, after: CorrectiveRow, actorId: number) {
   const code = after.ticketCode;
@@ -308,7 +382,7 @@ export async function deleteCorrective(id: number, actorId: number | null = null
       .from(correctiveMaintenances)
       .where(and(eq(correctiveMaintenances.recordId, ticket.recordId), gt(correctiveMaintenances.sequence, ticket.sequence)))
       .limit(1);
-    if (later) throw badRequest(`Delete Corrective ${later.sequence} first: tickets are removed from the last one back`);
+    if (later) throw badRequest(`Delete CM ${later.sequence} first: tickets are removed from the last one back`);
   }
   await moveToRecycleBin("corrective", id, actorId);
 }

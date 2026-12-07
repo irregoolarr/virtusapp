@@ -6,6 +6,7 @@ import { Dialog, TextButton } from "@/components/Dialog";
 import { DataGrid, type GridColumn } from "@/components/grid/DataGrid";
 import { FieldLabel, inputClass } from "@/components/FormFields";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDateTime } from "@/lib/utils";
 import type { ActivityItem } from "@/shared/types";
 
@@ -31,6 +32,7 @@ export function ActivityHistory({
   refreshKey?: number;
 }) {
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -80,7 +82,7 @@ export function ActivityHistory({
       notify("System history can't be deleted — only notes.", "error");
       return;
     }
-    if (!window.confirm(`Delete note "${row.subject}"?`)) return;
+    if (!(await confirm({ title: "Delete note", message: `Delete note "${row.subject}"?`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/activities/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Note deleted");

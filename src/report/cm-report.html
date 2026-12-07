@@ -224,6 +224,20 @@
   .add-row { display: none; margin: -6px 0 14px; }
   body.editing .add-row { display: inline-block; }
 
+  /* ---------- fixed template text (locked by the app: only the values are typed in) ---------- */
+  body.editing .fixed { cursor: default; }
+  body.guides .fixed { box-shadow: none; }
+
+  /* ---------- confirm box (instead of the browser's own) ---------- */
+  .ask { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .3); padding: 16px; }
+  .ask[hidden] { display: none; }
+  .ask .box { width: 100%; max-width: 380px; background: #fff; border: 1px solid #D9DEE3; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); font: 10.5pt/1.5 Arial, Helvetica, sans-serif; color: #2B3036; }
+  .ask .msg { padding: 18px 20px; }
+  .ask .btns { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 14px; border-top: 1px solid #E9ECEF; }
+  .ask button { height: 30px; padding: 0 12px; border: 0; background: none; font: 600 9.5pt Arial, Helvetica, sans-serif; text-transform: uppercase; color: #1668AC; cursor: pointer; }
+  .ask button.ok { background: #B42318; color: #fff; }
+  @media print { .ask { display: none !important; } }
+
   /* ---------- missing values (marked by the app before Confirm) ---------- */
   .missing { box-shadow: 0 0 0 2px #D92D20 !important; background: rgba(217, 45, 32, .07) !important; border-radius: 2px; }
   .missing-table { outline: 2px solid #D92D20; outline-offset: 2px; }
@@ -930,10 +944,18 @@
   function refreshAll() { refreshBinds(); refreshFooters(); buildToc(); }
 
   /* ---------- editable mode ---------- */
+  // Fields the app locks (fixed template text such as headings): shown, never edited.
+  let lockedKeys = new Set();
+
   function applyEditable() {
     document.body.classList.toggle('editing', editable);
     $$('[data-f], [data-c]').forEach(el => {
       if (isChoice(el) || el.hasAttribute('data-img')) return;
+      if (el.dataset.f && lockedKeys.has(el.dataset.f)) {
+        el.removeAttribute('contenteditable'); el.classList.remove('ed'); el.classList.add('fixed');
+        return;
+      }
+      el.classList.remove('fixed');
       if (isDate(el)) { el.querySelector('.dt-input')?.toggleAttribute('disabled', !editable); return; }
       if (editable) el.setAttribute('contenteditable', isRich(el) ? 'true' : 'plaintext-only');
       else el.removeAttribute('contenteditable');
@@ -1045,6 +1067,21 @@
     }
   });
 
+  // Asks in a box in the middle of the page (instead of the browser's confirm). Resolves true / false.
+  function askConfirm(message) {
+    const box = document.querySelector('.ask');
+    box.querySelector('.msg').textContent = message;
+    box.hidden = false;
+    box.querySelector('.ok').focus();
+    return new Promise(resolve => {
+      const done = ok => { box.hidden = true; box.removeEventListener('click', onAsk); document.removeEventListener('keydown', onKey, true); resolve(ok); };
+      const onAsk = e => { const a = e.target.closest('[data-ask]')?.dataset.ask; if (a) done(a === 'yes'); else if (e.target === box) done(false); };
+      const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); done(false); } };
+      box.addEventListener('click', onAsk);
+      document.addEventListener('keydown', onKey, true);
+    });
+  }
+
   function onClick(e) {
     if (!editable) return;
     const chk = e.target.closest('.chk');
@@ -1065,7 +1102,13 @@
       const row = currentRow, container = row.parentElement;
       const name = container.dataset.t;
       if (rowBtn.dataset.row === 'del') {
-        if (container.children.length === 1 && !confirm('Hapus baris terakhir?')) return;
+        if (container.children.length === 1) {
+          askConfirm('Hapus baris terakhir?').then(ok => {
+            if (!ok) return;
+            row.remove(); renumber(container); changed(); hideTools();
+          });
+          return;
+        }
         row.remove();
       } else if (rowBtn.dataset.row === 'up') {
         if (row.previousElementSibling) row.previousElementSibling.before(row);
@@ -1111,8 +1154,9 @@
     else if (act === 'html') download(safeName() + '.html', exportHTML(), 'text/html');
     else if (act === 'guides') { const on = document.body.classList.toggle('guides'); e.target.textContent = on ? 'Hide fields' : 'Show fields'; }
     else if (act === 'reset') {
-      if (!confirm('Kembalikan ke template kosong? Perubahan yang belum di-export akan hilang.')) return;
-      setData(TEMPLATE); changed();
+      askConfirm('Kembalikan ke template kosong? Perubahan yang belum di-export akan hilang.').then(ok => {
+        if (ok) { setData(TEMPLATE); changed(); }
+      });
     }
   });
   document.querySelector('[data-act="import"]').addEventListener('change', async e => {
@@ -1126,7 +1170,8 @@
   // In-page:      window.CMReport.getData() / setData(obj) / reset() / onChange(cb) / setEditable(bool) / exportHTML()
   // From iframe:  postMessage({type:'cm:setData', data}) | {type:'cm:getData'} -> {type:'cm:data', data}
   //               | {type:'cm:setEditable', value} | {type:'cm:print'} | {type:'cm:guides', value}
-  //               | {type:'cm:highlight', targets} | {type:'cm:focus', target}; the page posts {type:'cm:change', data} on edits.
+  //               | {type:'cm:highlight', targets} | {type:'cm:focus', target} | {type:'cm:setLocked', keys};
+  //               the page posts {type:'cm:change', data} on edits and {type:'cm:activity'} (at most every 15 s) while in use.
   window.CMReport = {
     getData,
     setData: d => { setData(d); changed(); },
@@ -1169,6 +1214,18 @@
     if (m.type === 'cm:highlight') mark(m.targets);
     else if (m.type === 'cm:focus') focusTarget(m.target);
     else if (m.type === 'cm:guides') document.body.classList.toggle('guides', !!m.value);
+    else if (m.type === 'cm:setLocked') {
+      lockedKeys = new Set(m.keys || []);
+      // Locked text always reads as the template has it.
+      let reset = false;
+      $$('[data-f]').forEach(el => {
+        const key = el.dataset.f;
+        if (!lockedKeys.has(key) || !(key in TEMPLATE.fields) || readField(el) === TEMPLATE.fields[key]) return;
+        writeField(el, TEMPLATE.fields[key]); reset = true;
+      });
+      applyEditable(); refreshAll();
+      if (reset) changed();
+    }
     if (m.type === 'cm:setData') window.CMReport.setData(m.data);
     else if (m.type === 'cm:getData') e.source?.postMessage({ type: 'cm:data', data: getData() }, e.origin === 'null' ? '*' : e.origin);
     else if (m.type === 'cm:setEditable') window.CMReport.setEditable(m.value);
@@ -1187,8 +1244,21 @@
   if (!restored) { applyEditable(); refreshAll(); }
   statusEl.textContent = restored ? 'Draf dipulihkan' : '';
   window.addEventListener('beforeprint', () => { document.activeElement?.blur?.(); refreshAll(); });
-  if (window.parent !== window) window.parent.postMessage({ type: 'cm:ready' }, '*');
+  if (window.parent !== window) {
+    // Tell the app the user is busy in here (events inside the frame don't reach it), so the
+    // session's idle timeout doesn't sign them out while they write the report.
+    let lastActive = 0;
+    const active = () => {
+      const now = Date.now();
+      if (now - lastActive < 15000) return;
+      lastActive = now;
+      window.parent.postMessage({ type: 'cm:activity' }, '*');
+    };
+    ['pointerdown', 'keydown', 'wheel', 'scroll', 'touchstart'].forEach(t => window.addEventListener(t, active, { passive: true, capture: true }));
+    window.parent.postMessage({ type: 'cm:ready' }, '*');
+  }
 })();
 </script>
+<div class="ask" hidden role="dialog" aria-modal="true"><div class="box"><div class="msg"></div><div class="btns"><button type="button" data-ask="no">Batal</button><button type="button" class="ok" data-ask="yes">Ya</button></div></div></div>
 </body>
 </html>

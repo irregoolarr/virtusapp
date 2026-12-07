@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { and, eq, gt } from "drizzle-orm";
 import { db, roles, sessions, users } from "@/db";
 import { hasPermission, PermissionKey } from "./rbac";
+import { getSessionTimeoutMinutes } from "./sessionPolicy";
 
 export const SESSION_COOKIE_NAME = "virtus_session";
 const SESSION_TTL_DAYS = 7;
@@ -76,9 +77,32 @@ export async function destroySessionByRawToken(rawToken: string | undefined): Pr
   await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
 }
 
+/**
+ * The browser signs out exactly after the idle timeout; the server allows a little more, because the
+ * browser reports activity at most once a minute.
+ */
+const IDLE_GRACE_MS = 2 * 60_000;
+
+/** Sessions still active: not expired, and used within the idle timeout. */
+async function activeSince(): Promise<Date> {
+  return new Date(Date.now() - (await getSessionTimeoutMinutes()) * 60_000 - IDLE_GRACE_MS);
+}
+
+/** Record activity on a session (keep-alive). False when it has already expired. */
+export async function touchSession(rawToken: string | undefined): Promise<boolean> {
+  if (!rawToken) return false;
+  const updated = await db
+    .update(sessions)
+    .set({ lastSeenAt: new Date() })
+    .where(and(eq(sessions.tokenHash, hashSessionToken(rawToken)), gt(sessions.expiresAt, new Date()), gt(sessions.lastSeenAt, await activeSince())))
+    .returning({ id: sessions.id });
+  return updated.length > 0;
+}
+
 export async function getUserFromRawToken(rawToken: string | undefined): Promise<AuthenticatedUser | null> {
   if (!rawToken) return null;
   const tokenHash = hashSessionToken(rawToken);
+  const since = await activeSince();
   const rows = await db
     .select({
       user: users,
@@ -88,7 +112,7 @@ export async function getUserFromRawToken(rawToken: string | undefined): Promise
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
     .innerJoin(roles, eq(users.roleId, roles.id))
-    .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date())))
+    .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date()), gt(sessions.lastSeenAt, since)))
     .limit(1);
 
   if (rows.length === 0) return null;

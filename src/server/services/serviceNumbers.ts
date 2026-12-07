@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, lte, ne, type SQL } from "drizzle-orm";
 import { businessPartners, customers, db, products, serviceNumbers, users } from "@/db";
 import { ApiError, badRequest, definedFields, notFound, serialize } from "@/server/http";
-import type { ServiceStatus, ServiceType } from "@/shared/constants";
+import { isUnlimitedCm, type ServiceStatus, type ServiceType } from "@/shared/constants";
 import { serviceCreateSchema } from "@/shared/schemas";
 import { expiringHorizon, normalizeServiceTypes, servicePrice, serviceStatus } from "@/shared/serviceRules";
 import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
@@ -27,19 +27,22 @@ interface Breakdown {
 
 /**
  * The price breakdown to store: parts of unticked types are cleared, a ticked PM / CM needs an amount
- * of at least 1, and the total Price Service = Installation + Maintenance (PM + CM).
+ * of at least 1 (except CM Option Unlimited, which has no CM amount), and the total Price Service =
+ * Installation + Maintenance (PM + CM).
  */
-function priceBreakdown(types: ServiceType[], v: Breakdown): Breakdown & { priceIdr: number } {
+function priceBreakdown(types: ServiceType[], v: Breakdown, cmUnlimited: boolean): Breakdown & { priceIdr: number } {
   const has = (t: ServiceType) => types.includes(t);
   const parts: Breakdown = {
     installPriceIdr: has("Installation") ? v.installPriceIdr : 0,
     pmPriceIdr: has("Preventive") ? v.pmPriceIdr : 0,
     pmCount: has("Preventive") ? v.pmCount : 0,
     cmPriceIdr: has("Corrective") ? v.cmPriceIdr : 0,
-    cmCount: has("Corrective") ? v.cmCount : 0,
+    cmCount: has("Corrective") && !cmUnlimited ? v.cmCount : 0,
   };
   if (has("Preventive") && parts.pmCount < 1) throw badRequest("Enter the PM amount (how many preventive visits): at least 1");
-  if (has("Corrective") && parts.cmCount < 1) throw badRequest("Enter the CM amount (how many corrective tickets): at least 1");
+  if (has("Corrective") && !cmUnlimited && parts.cmCount < 1) {
+    throw badRequest("Enter the CM amount (how many corrective tickets): at least 1, or choose CM Option Unlimited");
+  }
   return { ...parts, priceIdr: servicePrice({ serviceTypes: types, ...parts }).total };
 }
 
@@ -99,7 +102,7 @@ export async function createServiceNumber(d: CreateInput, actorId: number): Prom
   checkPeriod(start, end);
   await ensureNumberFree(number);
   const types = normalizeServiceTypes(d.serviceTypes);
-  const price = priceBreakdown(types, d);
+  const price = priceBreakdown(types, d, isUnlimitedCm(d.cmOption));
 
   const [created] = await db
     .insert(serviceNumbers)
@@ -109,6 +112,7 @@ export async function createServiceNumber(d: CreateInput, actorId: number): Prom
       title: d.title,
       serviceTypes: types,
       slaTier: d.slaTier,
+      cmOption: d.cmOption,
       status: serviceStatus(end), // every new service is Active unless its contract is already short or over
       ...price,
       startDate: start,
@@ -140,18 +144,23 @@ export async function updateServiceNumber(id: number, d: Partial<CreateInput>, a
   const types = d.serviceTypes !== undefined ? normalizeServiceTypes(d.serviceTypes) : undefined;
   const effectiveTypes = types ?? normalizeServiceTypes(before.serviceTypes);
   const was = present(before);
-  const price = priceBreakdown(effectiveTypes, {
-    installPriceIdr: d.installPriceIdr ?? was.installPriceIdr,
-    pmPriceIdr: d.pmPriceIdr ?? was.pmPriceIdr,
-    pmCount: d.pmCount ?? was.pmCount,
-    cmPriceIdr: d.cmPriceIdr ?? was.cmPriceIdr,
-    cmCount: d.cmCount ?? was.cmCount,
-  });
-  await checkAmountsAgainstRecords(id, effectiveTypes, price.pmCount, price.cmCount);
+  const cmUnlimited = isUnlimitedCm(d.cmOption ?? before.cmOption);
+  const price = priceBreakdown(
+    effectiveTypes,
+    {
+      installPriceIdr: d.installPriceIdr ?? was.installPriceIdr,
+      pmPriceIdr: d.pmPriceIdr ?? was.pmPriceIdr,
+      pmCount: d.pmCount ?? was.pmCount,
+      cmPriceIdr: d.cmPriceIdr ?? was.cmPriceIdr,
+      cmCount: d.cmCount ?? was.cmCount,
+    },
+    cmUnlimited
+  );
+  await checkAmountsAgainstRecords(id, effectiveTypes, price.pmCount, price.cmCount, cmUnlimited);
 
   const patch = {
     updatedAt: new Date(),
-    ...definedFields(d, ["title", "slaTier", "customerId", "partnerId", "productId", "picUserId", "notes"] as const),
+    ...definedFields(d, ["title", "slaTier", "cmOption", "customerId", "partnerId", "productId", "picUserId", "notes"] as const),
     ...(number !== undefined && { serviceNumber: number }),
     ...(d.pid !== undefined && { pid: d.pid?.trim() || null }),
     ...(types !== undefined && { serviceTypes: types }),

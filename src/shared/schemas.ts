@@ -18,6 +18,7 @@ import {
   PARTNER_STATUSES,
   PARTNER_TIERS,
   PARTNER_TYPES,
+  PIPELINE_STAGES,
   PM_CATEGORY_NAMES,
   PM_FREQUENCIES,
   POC_DECISIONS,
@@ -28,6 +29,8 @@ import {
   SERVICE_TYPES,
   SEVERITIES,
   SLA_TIERS,
+  CM_OPTIONS,
+  SESSION_TIMEOUT_OPTIONS,
 } from "./constants";
 
 export const loginSchema = z.object({
@@ -67,6 +70,16 @@ export const correctiveCreateSchema = correctiveTicketSchema.extend({
     .max(2000),
 });
 export const correctiveUpdateSchema = correctiveTicketSchema.partial();
+
+/** Update Ticket: change how many CM tickets a logged problem uses, with the reason. */
+export const correctiveTicketsSchema = z.object({
+  ticketsUsed: z.number().int().min(1, "A problem uses at least 1 ticket").max(MAINTENANCE_MAX_SLOTS),
+  ticketsReason: z
+    .string()
+    .trim()
+    .min(5, "Explain why this problem uses that many tickets (at least 5 characters)")
+    .max(2000),
+});
 
 /** Shape of a Preventive visit; visits are created from the Service Number's PM amount, never by hand. */
 export const preventiveCreateSchema = z.object({
@@ -131,6 +144,19 @@ export const pocCreateSchema = z.object({
   leadUserId: z.number().int().positive().optional().nullable(),
 });
 
+export const pipelineCreateSchema = z.object({
+  title: z.string().min(2).max(180),
+  description: z.string().min(2),
+  stage: z.enum(PIPELINE_STAGES).default("Contacted"),
+  dealValueIdr: z.number().int().min(0).default(0),
+  probabilityPct: z.number().int().min(0).max(100).default(30),
+  expectedCloseDate: z.string().optional().nullable(),
+  customerId: z.number().int().positive().optional().nullable(),
+  partnerId: z.number().int().positive().optional().nullable(),
+  productId: z.number().int().positive().optional().nullable(),
+  ownerId: z.number().int().positive().optional().nullable(),
+});
+
 export const customerCreateSchema = z.object({
   name: z.string().min(2).max(160),
   industry: z.string().min(2).max(100),
@@ -173,6 +199,8 @@ export const serviceCreateSchema = z.object({
     .array(z.enum(SERVICE_TYPES))
     .min(1, "Choose a service type: Installation, Maintenance (Preventive and/or Corrective), or both"),
   slaTier: z.enum(SLA_TIERS).default("24x7 Platinum"),
+  // Unlimited: no CM amount (cmCount is ignored and stored as 0).
+  cmOption: z.enum(CM_OPTIONS).default("Standard"),
   // Price breakdown; the total "Price Service" is computed by the server. A part only counts while its
   // type is ticked; the amounts set how many Preventive / Corrective tabs the service's records get.
   installPriceIdr: z.number().int().min(0).default(0),
@@ -279,6 +307,14 @@ export const settingsUpdateSchema = z.object({
       currencySymbol: z.string().min(1).max(4),
     })
     .optional(),
+  session: z
+    .object({
+      idleTimeoutMinutes: z
+        .number()
+        .int()
+        .refine((m) => (SESSION_TIMEOUT_OPTIONS as readonly number[]).includes(m), "Choose one of the session timeout options"),
+    })
+    .optional(),
 });
 
 export const reportEmailSchema = z.object({
@@ -318,6 +354,8 @@ export const pocDecideSchema = z
     decisionNotes: z.string().trim().min(5, "Explain the decision (at least 5 characters)").max(5000),
     newReviewDate: z.string().optional().nullable(),
     notifyCustomer: z.boolean().default(false),
+    createDeal: z.boolean().default(false),
+    dealValueIdr: z.number().int().min(0).default(0),
   })
   .refine((d) => d.outcome !== "Extended" || Boolean(d.newReviewDate), {
     message: "A new review date is required to extend the POC",
@@ -339,6 +377,7 @@ export type CorrectiveInput = z.input<typeof correctiveCreateSchema>;
 export type PreventiveInput = z.input<typeof preventiveCreateSchema>;
 export type ImplementationInput = z.input<typeof implementationCreateSchema>;
 export type PocInput = z.input<typeof pocCreateSchema>;
+export type PipelineInput = z.input<typeof pipelineCreateSchema>;
 export type CustomerInput = z.input<typeof customerCreateSchema>;
 export type PartnerInput = z.input<typeof partnerCreateSchema>;
 export type ServiceInput = z.input<typeof serviceCreateSchema>;

@@ -10,6 +10,7 @@ import { RecordModal } from "@/components/RecordModal";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, formatDateTime } from "@/lib/utils";
 import { EVENT_TYPES } from "@/shared/constants";
 import type { AlertLogRecord, EventItem } from "@/shared/types";
@@ -20,6 +21,7 @@ type AlertLogRow = AlertLogRecord;
 export default function EventsPage() {
   const { user, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [events, setEvents] = useState<EventRow[]>([]);
   const [logs, setLogs] = useState<AlertLogRow[]>([]);
   const [tab, setTab] = useState<"schedules" | "outbox">("schedules");
@@ -222,7 +224,7 @@ export default function EventsPage() {
   const scheduledCount = events.filter((e) => e.status === "Scheduled").length;
 
   const deleteRow = async (row: EventRow | null) => {
-    if (!row || !window.confirm(`Delete ${row.eventCode}?`)) return;
+    if (!row || !(await confirm({ title: "Delete event", message: `Delete ${row.eventCode}?`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/events/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Event removed");

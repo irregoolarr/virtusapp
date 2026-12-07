@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inflateSync } from "node:zlib";
-import { cmReportProblems, cmResolutionSummary, hasPlaceholder, isUnfilled } from "../src/shared/cmReport";
+import { CM_FIXED_FIELDS, cmChecklist, cmReportProblems, cmResolutionSummary, hasPlaceholder, isUnfilled } from "../src/shared/cmReport";
 import { parseRich, richToPlain } from "../src/shared/richText";
 import { renderCmReportPdf, reportDate } from "../src/server/pdf/cmReportPdf";
 import { decodeImage } from "../src/server/pdf/images";
@@ -156,4 +156,24 @@ test("report dates and the resolution summary", () => {
   assert.match(summary, /1\. Backup: Backup konfigurasi/);
   assert.match(summary, /Post-check: 2 of 3 OK/);
   assert.match(summary, /CM report: CM-Report-CM-00012\.pdf$/);
+});
+
+test("fixed template text is locked; the checklist lists only what has to be filled in", () => {
+  // Headings and standard paragraphs are fixed; values such as the customer or the root cause are not
+  for (const key of ["title", "h_bab1", "introBab1", "signoffIntro"]) assert.ok(CM_FIXED_FIELDS.includes(key), key);
+  for (const key of ["customer", "rootCause", "components"]) assert.ok(!CM_FIXED_FIELDS.includes(key), key);
+
+  const full = cmChecklist(sampleReport());
+  assert.ok(full.length > 0);
+  assert.ok(full.every((i) => i.state !== "missing"), JSON.stringify(full.filter((i) => i.state === "missing")));
+  assert.ok(!full.some((i) => i.target.kind === "field" && CM_FIXED_FIELDS.includes(i.target.key)), "fixed text is not on the checklist");
+
+  const data = sampleReport();
+  data.fields.components = "";
+  const items = cmChecklist(data);
+  const components = items.find((i) => i.target.kind === "field" && i.target.key === "components");
+  assert.equal(components?.state, "missing");
+  // Every missing item is also a problem that stops Confirm
+  const problems = cmReportProblems(data);
+  assert.ok(problems.some((p) => p.target.kind === "field" && p.target.key === "components"));
 });

@@ -5,15 +5,17 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 ## Included Capabilities
 
 - **Executive Dashboard**: Real-time KPI summary, weekly workload paired bar chart, radial SLA compliance gauge, active incidents, upcoming PM schedules, and alert dispatch stream.
-- **Corrective Maintenance**: One record per Service Number (created from it) with tabs **General Info | Corrective 1 … N** (N = the service's CM amount). Each tab is an incident (`Reported` -> `Diagnosing` -> `In Repair` -> `Resolved` -> `Closed`) with severity, SLA countdown, root cause, resolution and activity history; a tab opens once the one before it is resolved or closed.
+- **Corrective Maintenance**: One record per Service Number (created from it) with tabs **General Info | CM 1 … N** (N = the service's CM amount; with CM Option *Unlimited* a new tab appears for each ticket logged). Each tab is an incident (`Reported` -> `Diagnosing` -> `In Repair` -> `Resolved` -> `Closed`) with severity, SLA countdown, root cause, resolution and activity history; a tab opens once the one before it is resolved or closed.
 - **Preventive Maintenance**: One record per Service Number with tabs **General Info | Preventive 1 … N** (N = the PM amount): visits planned evenly over the contract, inspection checklists, completion reports; a visit opens once the one before it is completed.
 - **Implementation Status**: Project rollout tracking (`Kickoff` -> `Configuration` -> `UAT / Staging` -> `Go-Live`), completion percentage, milestones, and blocker tracking.
 - **POC Status**: Proof-of-concept funnel (`Scoping` -> `Active Trial` -> `Evaluation` -> `Approved`) with success criteria and evaluation scorecards.
+- **Pipeline Info**: Deal tracking (`Contacted` -> `Negotiation` -> `Offer Sent` -> `Deal Closed`) with deal values and win probabilities.
 - **Customer & Business Partner Info**: Enterprise customer accounts, primary/escalation contacts, vendor/principal/integrator partners, and account managers.
 - **Service Number List**: Unique contract/circuit registry (`SRV-*`) with PID, customer, partner, product, assigned PIC and a price breakdown (Installation + PM + CM = Total). The Service Type (Installation / Maintenance → Preventive, Corrective) creates the Implementation project and the Preventive / Corrective records automatically, and its status (Active → Expiring Soon → Expired) follows the End Date by itself. Expiry alerts and one-click reminder scheduling.
 - **Product & Solution Catalog**: Managed service SKUs, target SLAs, vendor mapping, pricing models, and active deployment counts.
 - **Event Management & Reporting**: Scheduled reminders (one-time or recurring `Daily`/`Weekly`/`Monthly`) with a background PostgreSQL worker (`src/instrumentation.ts`), live SMTP email alerting (`nodemailer`) + Sandbox Outbox audit log, CSV exports, and email digest dispatch.
 - **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) and live interactive Role-Based Access Control permission matrix.
+- **Sessions**: signed out after a period without activity that a Super Admin chooses in **Settings → Session** (15 min to 1 day), with a warning one minute before.
 
 ## Prerequisites & Installation
 
@@ -184,7 +186,7 @@ Follow **Prerequisites & Installation** and **Setup** above, then set at least t
 | `SESSION_SECRET` | Random string, e.g. `openssl rand -hex 32` |
 | `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | The first Super Admin created by `pnpm db:setup` |
 | `COOKIE_SECURE` | Leave unset behind HTTPS. Set `"false"` only if users reach the app over plain HTTP |
-| `SMTP_*`, `GOOGLE_DRIVE_*` | Optional (SMTP can also be set in the app's **Settings** page) |
+| `SMTP_*` | Optional (SMTP can also be set in the app's **Settings** page) |
 
 `drizzle-kit` and the seed/test scripts don't read `.env.local` by themselves — load it into the shell first,
 otherwise they fall back to `localhost:5432` with the default credentials:
@@ -294,14 +296,15 @@ src/
 
 ## Currency
 
-All amounts (service price, unit price, service value) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
+All amounts (service price, deal value, unit price, service value) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
 The dashboard shows a USD/IDR reference line from **Bank Indonesia — Kurs Transaksi BI** (`wskursbi.asmx`, middle of buy/sell),
 cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot be reached. USD is information only.
 
 ## Service Numbers workflow
 
-- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Price Service, Status, SLA Tier, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC.
+- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Price Service, Status, SLA Tier, CM Option, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC.
 - **Service Type** is Installation and/or Maintenance; Maintenance is Preventive, Corrective or both. At least one is required.
+- **CM Option** (next to SLA Tier): **Standard** or **Managed Service** use the **Amount of CM** as the number of corrective tickets; **Unlimited** has no CM amount (the field shows *Unlimited*) and the Corrective record gets a new tab each time a ticket is logged. Switching back from Unlimited needs a CM amount that covers the tickets already used.
 - **Price Service** is a breakdown; each part appears only while its type is ticked, and the **Total** is calculated (any total sent by a client is ignored):
 
   | Part | Input |
@@ -327,25 +330,26 @@ cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot
 Both menus list **one record per Service Number**; there is no New button — records come from Service Numbers. Opening a record shows a **full page** (no pop-up window) with tabs:
 
 ```
-General Info | Corrective 1 | Corrective 2 | Corrective 3 | Corrective 4        (Preventive 1 … N on a Preventive record)
+General Info | CM 1 | CM 2 | CM 3 | CM 4        (Preventive 1 … N on a Preventive record)
 ```
 
-- **General Info** explains where the record comes from: its Service Number (linked), PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes. On a Corrective record it also lists the **finished tickets** (Resolved / Closed) with a **Download** button for each CM report PDF.
-- **Tabs unlock in order:** Corrective *k* can be logged or edited only once Corrective *k-1* is **Resolved or Closed**; Preventive *k* only once Preventive *k-1* is **Completed**. Locked tabs are greyed out, and the API refuses edits and actions on them too. Reopening a ticket locks the tabs after it again until it is resolved.
+- **General Info** explains where the record comes from (information only, not links or edit fields): its Service Number, PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes. On a Corrective record it also lists the **finished tickets** (Resolved / Closed): **CM k** opens that tab, and **Download** gets its CM report PDF.
+- **Tabs unlock in order:** CM *k* can be logged or edited only once CM *k-1* is **Resolved or Closed**; Preventive *k* only once Preventive *k-1* is **Completed**. Locked tabs are greyed out, and the API refuses edits and actions on them too. Reopening a ticket locks the tabs after it again until it is resolved.
 - Links (`/corrective/<id>?tab=2`) and the notification bell open the right tab.
 
 ## Corrective Maintenance workflow
 
-- **Logging:** fill an open Corrective tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and press **Log Corrective k**; customer, service and product come from the record. A pop-up then asks **how many CM tickets this problem uses** (1 up to the tickets still available, shown as *Tickets available: N of Q*) and **why** (required). Confirm logs it. Tickets are deleted from the last one back, so tabs stay in order.
-- **One problem, several tickets:** a problem that uses 2 tickets is logged once on Corrective *k* and also fills Corrective *k+1*, which shows the same details read-only (*with Corrective k*). The problem counts as 2 of the CM amount, the CM amount can't go below that, and the tab after the last one it uses opens once it is resolved.
+- **Logging:** fill an open CM tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and press **Log CM k**; customer, service and product come from the record. A pop-up then asks **how many CM tickets this problem uses** (1 up to the tickets still available, shown as *Tickets available: N of Q*, or *Unlimited*) and **why** (required). Confirm logs it. Tickets are deleted from the last one back, so tabs stay in order.
+- **One problem, several tickets:** a problem that uses 2 tickets is logged once on CM *k* and also fills CM *k+1*, which shows the same details read-only (*with CM k*). The problem counts as 2 of the CM amount, the CM amount can't go below that, and the tab after the last one it uses opens once it is resolved.
+- **Update Ticket** (on the ticket's tab) revises how many tickets the problem uses, e.g. 1 → 3, with a reason (required; recorded in the Activity History). More tickets take the free tabs right after it, within the CM amount; fewer tickets are only possible while no ticket comes after it, so tabs stay in order.
 - **Lifecycle:** Reported → Diagnosing → In Repair → **Resolved** → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target. Close and Reopen open inline on the tab.
-- **Resolved → CM report:** the **Resolved** button at the top of a Corrective tab opens the ticket's **CM report** (`/corrective/<record>/report/<ticket>`), the Laporan Corrective Maintenance template from `src/report/cm-report.html`, pre-filled from the ticket (customer, product, ticket number, dates, priority → severity, root cause, timeline). It saves as a draft while you type. **Confirm** checks that every part is filled in (no empty values or `[…]` template hints; the customer signature date and pictures are optional) and marks what is missing in red. Once complete it generates the **PDF** (A4, cover, contents, BAB 1–7, header and *Halaman X dari Y* footer), stores it, downloads it, and resolves the ticket with the report's root cause and actions as the resolution detail. It can also email the customer contact with the PDF attached. Confirming again later (e.g. after a correction or a reopen) regenerates the PDF. The **CM Report** button on the tab and the General Info table download it. The PDF is generated by the app itself (no browser or external tool needed); pictures must be PNG or JPEG, which the editor ensures on upload.
+- **Resolved → CM report:** the **Resolved** button at the top of a Corrective tab opens the ticket's **CM report** (`/corrective/<record>/report/<ticket>`), the Laporan Corrective Maintenance template from `src/report/cm-report.html`, pre-filled from the ticket (customer, product, ticket number, dates, priority → severity, root cause, timeline). It saves as a draft while you type. Only the values can be typed in: headings and standard paragraphs are fixed template text, and a **What to fill in** list next to the report shows each value to complete (click one to jump to it) and how many are done. **Confirm** checks that every part is filled in (no empty values or `[…]` template hints; the customer signature date and pictures are optional) and marks what is missing in red. Once complete it generates the **PDF** (A4, cover, contents, BAB 1–7, header and *Halaman X dari Y* footer), stores it, downloads it, goes back to the Corrective record, and resolves the ticket with the report's root cause and actions as the resolution detail. It can also email the customer contact with the PDF attached. Confirming again later (e.g. after a correction or a reopen) regenerates the PDF. The **CM Report** button on the tab and the General Info table download it. The PDF is generated by the app itself (no browser or external tool needed); pictures must be PNG or JPEG, which the editor ensures on upload.
 - **Category / subcategory and source** (Phone, Email, Portal, WhatsApp, Monitoring Alert, Walk-in) on every ticket; Reports shows incidents by category and the SLA-met rate.
 - **SLA:** target defaults from priority (Critical 4h, High 8h, Medium 24h, Low 72h) and can be changed per ticket. The list and the tab show a live countdown (on track / at risk / breached).
   - A Critical ticket open longer than **Critical Escalation (Minutes)** in **Settings** emails all Super Admins and Service Managers once.
   - A ticket past its SLA target emails the owner and managers once.
   - These checks run with the reminder scheduler (local), the cron endpoint, **Run Due Reminders**, and automatically when the Dashboard or Corrective list is opened (at most once a minute).
-- Every change, email and file is recorded in the ticket's **Activity History**.
+- Every change and email is recorded in the ticket's **Activity History**.
 - Codes (CMR-2026-001 for records, CM-2026-001 for tickets) come from the database sequence, so they are unique and never reused after a delete.
 
 > **Database tooling note:** PostgreSQL 18 needs `drizzle-kit` ≥ 0.31 (older versions try to drop PG18's named NOT NULL constraints on `db:push`).
@@ -355,34 +359,23 @@ General Info | Corrective 1 | Corrective 2 | Corrective 3 | Corrective 4        
 - **Visits** are planned from the Service Number (see above); their date, scope, category and item type (Firewall, UPS, Backup Verification, …), checklist and engineer can be changed once the visit is open. Planned visits are not deleted one by one — change the PM amount instead.
 - **Lifecycle:** Scheduled → In Progress → Verification → **Complete** (findings & actions required; warns about unticked checklist steps; optional PM report email to the customer). Completing a visit opens the next one. Completed visits are not reopened — a problem found later is a Corrective ticket; the completion report stays editable.
 - **Schedule tracking:** the list and the tab show *Due in …*, *Due today*, *Overdue …*, *Done on time / late*. Only the visit that is up next on each record is active: its engineer gets a reminder 24 hours before, and the engineer plus managers get an overdue alert once the day has passed (each once per date; rescheduling re-arms them). Later visits wait their turn — no reminders, not in the sidebar count or the bell. PM compliance in Reports counts visits that are due.
-- Attachments with preview and Activity History on every visit.
+- Activity History on every visit.
 
 ## Implementations & POC workflow
 
 - **Implementations:** project type, phases Kickoff → Configuration → UAT / Staging, milestones (ticking them moves progress), and a **Blocker** field — saving a blocker emails the lead and managers. **Go-Live** finishes the project: handover notes required, progress 100%, milestones closed, optional customer email. Target go-live countdown with a reminder to the lead 7 days before and a one-time alert to lead + managers when it slips.
-- **POC:** success criteria, score, review date countdown (reminder 3 days before, alert when the review passes undecided). **Decide** records the outcome: **Success** (→ Approved), **Extend** (new review date, alerts re-armed) or **Drop**; optional customer email.
-- Both: attachments with preview, Activity History, centered window. Finished records (live / decided) are not reopened.
+- **POC:** success criteria, score, review date countdown (reminder 3 days before, alert when the review passes undecided). **Decide** records the outcome: **Success** (→ Approved, optional pipeline deal in Negotiation with the deal value in IDR), **Extend** (new review date, alerts re-armed) or **Drop**; optional customer email.
+- Both: Activity History, centered window. Finished records (live / decided) are not reopened.
 
-## Attachments & Google Drive
+## Pipeline workflow
 
-Corrective Maintenance tickets accept attachments. Executable/HTML/SVG files are refused, and downloads always go through the app, so access stays permission-checked.
-PDFs, images and text files can be **previewed** in the app (served inline with a locked-down content policy; other types always download).
+- Deals move **Contacted → Negotiation → Offer Sent → Deal Closed** with a deal value (IDR), win probability, expected close date, customer, partner, product and owner. Closing a deal sets the probability to 100%.
+- The Dashboard shows **Pipeline by stage**, Reports the **Pipeline Revenue Forecast** (and a pipeline section in the CSV); the email digest includes the closed pipeline value.
+- A POC decided as **Success** can create its deal directly. Deleted deals go to the Recycle Bin.
+- Permissions: `pipeline:read` / `pipeline:write` / `pipeline:delete` (Service Manager and Account Lead read + write, Viewer read).
 
-- **Size limits:** 25 MB per file through the app. With Google Drive connected, larger files (up to 100 MB)
-  are uploaded **directly from the browser to Google Drive** using a resumable upload session that the server creates in the ticket's folder; the server then verifies the file before recording it.
+## Sessions & confirmations
 
-- **Without Google Drive configured** files are stored in the database (`attachments.content`). Fine for testing.
-- **With Google Drive** files go to `VirtusMS Attachments/Corrective Maintenance/<CM code>/` in the connected Google account.
-
-**Connect Google Drive (one-time, ~10 minutes):**
-1. [Google Cloud Console](https://console.cloud.google.com/) → create a project → **APIs & Services → Library** → enable **Google Drive API**.
-2. **OAuth consent screen** → External (or Internal for Workspace) → add your account as a test user → add scope `https://www.googleapis.com/auth/drive.file`.
-   Publish the app to *In production* afterwards, otherwise refresh tokens of "Testing" apps expire after 7 days.
-3. **Credentials → Create credentials → OAuth client ID** → *Web application* → authorized redirect URI `https://developers.google.com/oauthplayground`. Copy the client ID and secret.
-4. Open the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) → ⚙️ → *Use your own OAuth credentials* (paste ID/secret) →
-   scope `https://www.googleapis.com/auth/drive.file` → **Authorize APIs** with the Google account that should own the files → **Exchange authorization code for tokens** → copy the **refresh token**.
-5. Set in `.env.local`: `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`
-   (optional `GOOGLE_DRIVE_FOLDER_ID` — only works with the full `drive` scope; with `drive.file` the app creates its own folder). Restart the service.
-
-The `drive.file` scope only lets the app see files it created — it cannot read the rest of the Drive.
-Files uploaded before Drive was connected stay in the database; new uploads go to Drive.
+- **Session timeout:** a Super Admin chooses in **Settings → Session** how long a browser may stay unused before it is signed out: 15 min, 30 min, 1, 2, 4 or 8 hours, or 1 day (default 1 hour). Clicks, typing and scrolling count as activity — in any tab of the browser, and in the CM report editor; data that refreshes by itself does not. One minute before, a window in the middle of the screen counts down with **Stay signed in** / **Sign out**. After the timeout the user lands on the sign-in page with a note why, and returns to the same page after signing in.
+  The server enforces it too: the browser reports activity at most once a minute (`POST /api/auth/activity`), and a session unused for longer than the timeout is refused (`sessions.last_seen_at`). Sessions still end after 7 days at most.
+- **Confirmations** (delete, delete permanently, …) appear in a window in the middle of the screen, not the browser's own pop-up.

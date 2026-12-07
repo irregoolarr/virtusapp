@@ -9,10 +9,11 @@ import { Mono, Pill, SegmentProgress, stageRatio } from "@/components/grid/cells
 import { RecordModal } from "@/components/RecordModal";
 import { Dialog, TextButton } from "@/components/Dialog";
 import { ActivityHistory } from "@/components/records/ActivityHistory";
-import { AttachmentsPanel, uploadAttachments } from "@/components/records/AttachmentsPanel";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
+import { MoneyInput } from "@/components/MoneyInput";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, formatDateTime, formatShortDate } from "@/lib/utils";
 import { POC_DUE_SOON_DAYS, POC_STAGES, isPocFinished } from "@/shared/constants";
 import { deadlineInfo, type DeadlineState } from "@/shared/deadline";
@@ -86,6 +87,7 @@ const emptyForm = {
 export default function PocPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const canWrite = can("delivery:write");
 
   const [items, setItems] = useState<Row[]>([]);
@@ -98,7 +100,6 @@ export default function PocPage() {
   const [editing, setEditing] = useState<Row | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyForm);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   const [deciding, setDeciding] = useState<Row | null>(null);
   const [decision, setDecision] = useState({
@@ -107,6 +108,8 @@ export default function PocPage() {
     notes: "",
     newReviewDate: "",
     notifyCustomer: false,
+    createDeal: true,
+    dealValue: 0,
   });
   const [actionSaving, setActionSaving] = useState(false);
 
@@ -147,7 +150,6 @@ export default function PocPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setPendingFiles([]);
     setForm({
       ...emptyForm,
       startDate: new Date().toISOString().slice(0, 10),
@@ -207,13 +209,7 @@ export default function PocPage() {
         notify((await res.json().catch(() => ({}))).error || "Failed to save POC", "error");
         return;
       }
-      if (!editing && pendingFiles.length > 0) {
-        const { item } = await res.json();
-        const failed = await uploadAttachments("poc", item.id, pendingFiles);
-        if (failed.length) notify(`POC created, but these files failed: ${failed.join(", ")}`, "error");
-      }
       notify(editing ? "POC updated" : "POC created");
-      setPendingFiles([]);
       setModalOpen(false);
       await refreshAll();
     } finally {
@@ -222,7 +218,7 @@ export default function PocPage() {
   };
 
   const deletePoc = async (r: Row | null) => {
-    if (!r || !window.confirm(`Delete ${r.pocCode}? Its history and attachments are deleted too.`)) return;
+    if (!r || !(await confirm({ title: "Delete POC", message: `Delete ${r.pocCode}? It goes to the Recycle Bin with its history.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/poc/${r.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("POC deleted");
@@ -242,6 +238,8 @@ export default function PocPage() {
       notes: r.decisionNotes ?? "",
       newReviewDate: nextReview.toISOString().slice(0, 10),
       notifyCustomer: Boolean(r.customerEmail),
+      createDeal: true,
+      dealValue: 0,
     });
     setDeciding(r);
   };
@@ -260,6 +258,8 @@ export default function PocPage() {
           decisionNotes: decision.notes,
           newReviewDate: decision.outcome === "Extended" ? decision.newReviewDate : null,
           notifyCustomer: decision.notifyCustomer && Boolean(deciding.customerEmail),
+          createDeal: decision.outcome === "Success" && decision.createDeal,
+          dealValueIdr: Number(decision.dealValue) || 0,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -269,7 +269,7 @@ export default function PocPage() {
       }
       notify(
         decision.outcome === "Success"
-          ? `${deciding.pocCode} approved`
+          ? `${deciding.pocCode} approved${data.deal ? ` · pipeline deal ${data.deal.dealCode} created` : ""}`
           : decision.outcome === "Extended"
             ? `${deciding.pocCode} extended`
             : `${deciding.pocCode} dropped`
@@ -488,7 +488,6 @@ export default function PocPage() {
             </FieldLabel>
           )}
 
-          <AttachmentsPanel entityType="poc" entityId={editing?.id ?? null} canEdit={canWrite} pending={pendingFiles} onPendingChange={setPendingFiles} />
           {canWrite && <FormActions onCancel={() => setModalOpen(false)} saving={saving} />}
         </form>
         {editing && <ActivityHistory entityType="poc" entityId={editing.id} canEdit={canWrite} />}
@@ -561,6 +560,24 @@ export default function PocPage() {
               className={inputClass}
             />
           </FieldLabel>
+          {decision.outcome === "Success" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <label className="flex items-start gap-2 text-[13px] text-[#2B3036]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={decision.createDeal}
+                  onChange={(e) => setDecision({ ...decision, createDeal: e.target.checked })}
+                />
+                <span>Create a pipeline deal (Negotiation, 60%)</span>
+              </label>
+              {decision.createDeal && (
+                <FieldLabel label="Deal value (IDR)">
+                  <MoneyInput value={decision.dealValue} onChange={(v) => setDecision({ ...decision, dealValue: v })} />
+                </FieldLabel>
+              )}
+            </div>
+          )}
           <label className={`flex items-start gap-2 text-[13px] ${deciding?.customerEmail ? "text-[#2B3036]" : "text-[#8A94A0]"}`}>
             <input
               type="checkbox"

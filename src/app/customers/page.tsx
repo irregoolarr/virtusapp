@@ -10,6 +10,7 @@ import { RecordModal } from "@/components/RecordModal";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, getInitials } from "@/lib/utils";
 import type { CustomerItem, PartnerItem } from "@/shared/types";
 
@@ -19,6 +20,7 @@ type PartnerRow = PartnerItem;
 export default function CustomersPartnersPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [tab, setTab] = useState<"customers" | "partners">("customers");
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [partners, setPartners] = useState<PartnerRow[]>([]);
@@ -238,7 +240,7 @@ export default function CustomersPartnersPage() {
     customers.length > 0 ? Math.round((activeCustomersCount / customers.length) * 100) : 100;
 
   const deleteCustomer = async (row: CustomerRow | null) => {
-    if (!row || !window.confirm(`Delete ${row.name}?`)) return;
+    if (!row || !(await confirm({ title: "Delete customer", message: `Delete ${row.name}? It goes to the Recycle Bin with its service numbers and records.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/customers/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Customer deleted");
@@ -249,7 +251,7 @@ export default function CustomersPartnersPage() {
   };
 
   const deletePartner = async (row: PartnerRow | null) => {
-    if (!row || !window.confirm(`Delete ${row.name}?`)) return;
+    if (!row || !(await confirm({ title: "Delete partner", message: `Delete ${row.name}? It goes to the Recycle Bin.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/partners/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Partner deleted");

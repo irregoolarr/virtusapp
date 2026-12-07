@@ -1,16 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, Lock, Save } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Circle, CircleDashed, Download, Eye, ListChecks, Lock, Save } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GridPage } from "@/components/grid/DataGrid";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { correctiveTabs, reportPdfPath } from "@/components/maintenance/CorrectiveTicketPanel";
 import { cn, formatDateTime } from "@/lib/utils";
-import { cmReportProblems, type CmProblem, type CmReportData } from "@/shared/cmReport";
+import { CM_FIXED_FIELDS, cmChecklist, cmReportProblems, type CmProblem, type CmReportData } from "@/shared/cmReport";
 import { isCorrectiveDone } from "@/shared/constants";
 import type { CmReportMeta, CmReportResponse } from "@/shared/types";
 
@@ -30,8 +30,9 @@ function downloadPdf(ticketId: number) {
 
 /**
  * The CM report of a Corrective ticket, full page: the report editor (src/report/cm-report.html) in a
- * frame, saved as a draft while it is filled in. Confirm checks every part is filled in, generates the
- * PDF and resolves the ticket.
+ * frame, saved as a draft while it is filled in. Only the values can be typed in (the standard template
+ * text is locked), and a checklist next to it shows what still has to be filled in. Confirm checks every
+ * part is filled in, generates the PDF, resolves the ticket and goes back to its CM tab.
  */
 export function CmReportEditor() {
   const params = useParams<{ id: string; ticketId: string }>();
@@ -47,11 +48,12 @@ export function CmReportEditor() {
   const [meta, setMeta] = useState<CmReportMeta | null>(null);
   const [ready, setReady] = useState(false);
   const [save, setSave] = useState<SaveState>("idle");
-  const [guides, setGuides] = useState(false);
-  const [problems, setProblems] = useState<CmProblem[] | null>(null);
+  const [guides, setGuides] = useState(true);
+  const [missingCount, setMissingCount] = useState<number | null>(null);
   const [notifyCustomer, setNotifyCustomer] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [finished, setFinished] = useState<{ pages: number; resolved: boolean } | null>(null);
+  /** The report as it is in the editor now (for the checklist). */
+  const [snapshot, setSnapshot] = useState<CmReportData | null>(null);
 
   const latest = useRef<CmReportData | null>(null);
   const dirty = useRef(false);
@@ -74,6 +76,12 @@ export function CmReportEditor() {
       setMeta(body.meta);
     })();
   }, [user, ticketId, apiBase]);
+
+  /** Where the editor starts: the saved draft, or the template with what the ticket already knows. */
+  const start = useMemo<CmReportData | null>(
+    () => (info ? info.data ?? { fields: info.prefill.fields, images: {}, tables: info.prefill.tables } : null),
+    [info]
+  );
 
   const post = useCallback((message: unknown) => frame.current?.contentWindow?.postMessage(message, window.location.origin), []);
 
@@ -102,15 +110,19 @@ export function CmReportEditor() {
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || e.origin !== window.location.origin) return;
       const m = (e.data ?? {}) as { type?: string; data?: CmReportData };
-      if (m.type === "cm:ready" && info) {
-        // Start from the saved draft, or from the template with what the ticket already knows.
-        const start = info.data ?? { fields: info.prefill.fields, images: {}, tables: info.prefill.tables };
+      if (m.type === "cm:ready" && info && start) {
+        // Loading the data (and locking the template text) produces one change: skip it.
         skipChanges.current = 1;
         post({ type: "cm:setData", data: start });
         post({ type: "cm:setEditable", value: info.editable });
+        if (info.editable) {
+          post({ type: "cm:setLocked", keys: CM_FIXED_FIELDS });
+          post({ type: "cm:guides", value: true });
+        }
         setReady(true);
       } else if (m.type === "cm:change" && m.data) {
         latest.current = m.data;
+        setSnapshot(m.data);
         if (skipChanges.current > 0) {
           skipChanges.current -= 1;
           return;
@@ -118,7 +130,6 @@ export function CmReportEditor() {
         if (!info?.editable) return;
         dirty.current = true;
         setSave("pending");
-        setFinished(null);
         if (timer.current) clearTimeout(timer.current);
         timer.current = setTimeout(() => void saveNow(), AUTOSAVE_MS);
       } else if (m.type === "cm:data") {
@@ -128,7 +139,7 @@ export function CmReportEditor() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [info, post, saveNow]);
+  }, [info, start, post, saveNow]);
 
   // Leaving with unsaved edits.
   useEffect(() => {
@@ -156,10 +167,12 @@ export function CmReportEditor() {
   );
 
   const showProblems = (found: CmProblem[]) => {
-    setProblems(found);
+    setMissingCount(found.length);
     post({ type: "cm:highlight", targets: found.map((p) => p.target) });
     if (found[0]) post({ type: "cm:focus", target: found[0].target });
   };
+
+  const backHref = info ? `/corrective/${recordId}?tab=${info.ticket.sequence}` : `/corrective/${recordId}`;
 
   const confirm = async () => {
     if (!info) return;
@@ -168,13 +181,14 @@ export function CmReportEditor() {
       notify("The report editor is not ready yet", "error");
       return;
     }
+    setSnapshot(data);
     const found = cmReportProblems(data);
     if (found.length) {
       showProblems(found);
       notify(`${found.length} part${found.length === 1 ? " still needs" : "s still need"} filling in before Confirm`, "error");
       return;
     }
-    setProblems(null);
+    setMissingCount(null);
     post({ type: "cm:highlight", targets: [] });
     setConfirming(true);
     try {
@@ -194,20 +208,29 @@ export function CmReportEditor() {
       dirty.current = false;
       latest.current = data;
       setSave("saved");
-      setMeta(body.meta);
-      setFinished({ pages: body.pages, resolved: body.resolved });
-      setInfo((i) => (i ? { ...i, ticket: { ...i.ticket, status: body.item?.status ?? i.ticket.status } } : i));
-      notify(body.resolved ? `${info.ticket.ticketCode} resolved — CM report generated` : "CM report PDF updated");
+      notify(
+        body.resolved
+          ? `${info.ticket.ticketCode} resolved — CM report PDF downloaded (${body.pages} pages)`
+          : `CM report PDF updated and downloaded (${body.pages} pages)`
+      );
       downloadPdf(ticketId);
+      // Back to the ticket's CM tab.
+      router.push(backHref);
     } finally {
       setConfirming(false);
     }
   };
 
-  const backHref = info ? `/corrective/${recordId}?tab=${info.ticket.sequence}` : `/corrective/${recordId}`;
   const goBack = async () => {
     if (await saveNow()) router.push(backHref);
   };
+
+  const checklist = useMemo(() => {
+    const data = snapshot ?? start;
+    return data ? cmChecklist(data) : [];
+  }, [snapshot, start]);
+  const required = checklist.filter((c) => c.state !== "optional");
+  const filled = required.filter((c) => c.state === "done").length;
 
   if (error) {
     return (
@@ -297,30 +320,13 @@ export function CmReportEditor() {
                   <Lock className="w-4 h-4 mt-px shrink-0 text-[#6B7280]" />
                   <span>
                     {info.locked
-                      ? `${tabs} is locked until the Corrective tab before it is resolved, so its report can't be edited yet.`
+                      ? `${tabs} is locked until the CM tab before it is resolved, so its report can't be edited yet.`
                       : "You can read this report, but your role can't edit it."}
                   </span>
                 </div>
               )}
 
-              {finished && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#A6D8C2] bg-[#ECF8F2] px-4 py-3 text-[13px] text-[#14532D]">
-                  <span className="inline-flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#0F7B5A]" />
-                    {finished.resolved ? `${tabs} is resolved. ` : ""}The CM report PDF is ready ({finished.pages} pages) and listed on the record&apos;s General Info tab.
-                  </span>
-                  <span className="flex gap-2">
-                    <a href={reportPdfPath(ticketId)} download className="inline-flex items-center gap-1.5 rounded-sm bg-[#0F7B5A] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0B5F45]">
-                      <Download className="w-4 h-4" /> Download PDF
-                    </a>
-                    <Link href={backHref} className="inline-flex items-center rounded-sm border border-[#A6D8C2] px-3 py-1.5 text-[12.5px] font-semibold text-[#14532D] hover:bg-white">
-                      Back to {tabs}
-                    </Link>
-                  </span>
-                </div>
-              )}
-
-              {!finished && meta?.confirmedAt && (
+              {meta?.confirmedAt && (
                 <p className="text-[12.5px] text-[#4B5563]">
                   PDF generated {formatDateTime(meta.confirmedAt)}
                   {meta.confirmedByName ? ` by ${meta.confirmedByName}` : ""}
@@ -329,35 +335,22 @@ export function CmReportEditor() {
                 </p>
               )}
 
-              {problems && problems.length > 0 && (
-                <div className="rounded-sm border border-[#F5C2C0] bg-[#FEF3F2] px-4 py-3 text-[12.5px] text-[#7A271A] space-y-2">
-                  <p className="inline-flex items-center gap-2 font-semibold">
-                    <AlertTriangle className="w-4 h-4" />
-                    {problems.length} part{problems.length === 1 ? " is" : "s are"} still empty or a template hint ([…]). They are marked in red below; click one to go to it.
-                  </p>
-                  <ul className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                    {problems.map((p, i) => (
-                      <li key={i}>
-                        <button
-                          type="button"
-                          onClick={() => post({ type: "cm:focus", target: p.target })}
-                          className="rounded-sm border border-[#F5C2C0] bg-white px-2 py-0.5 text-left hover:bg-[#FDE7E5]"
-                        >
-                          {p.label}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              {missingCount !== null && missingCount > 0 && (
+                <p className="flex items-center gap-2 rounded-sm border border-[#F5C2C0] bg-[#FEF3F2] px-4 py-2.5 text-[12.5px] font-semibold text-[#7A271A]">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  {missingCount} part{missingCount === 1 ? " is" : "s are"} still empty or a template hint ([…]). They are marked in red in the report and
+                  in the checklist.
+                </p>
               )}
 
               {info.editable && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#BFD7EA] bg-[#F5F9FD] px-4 py-3">
                   <div className="space-y-1 text-[12.5px] text-[#1F3B57]">
                     <p>
+                      Type in the outlined fields only: titles, headings and the standard paragraphs are fixed.{" "}
                       {done
                         ? "Confirm checks that every part is filled in and generates the PDF again."
-                        : `Confirm checks that every part is filled in, generates the PDF and marks ${tabs} Resolved.`}
+                        : `Confirm checks that every part is filled in, generates the PDF, marks ${tabs} Resolved and goes back to it.`}
                     </p>
                     <label className={cn("flex items-center gap-2", t?.customerEmail ? "text-[#2B3036]" : "text-[#8A94A0]")}>
                       <input
@@ -385,13 +378,69 @@ export function CmReportEditor() {
         </section>
 
         {info && (
-          <iframe
-            ref={frame}
-            src={info.editable ? TEMPLATE_URL : `${TEMPLATE_URL}&mode=view`}
-            title={`CM report ${info.ticket.ticketCode}`}
-            className="w-full min-h-[600px] border border-[#D9DEE3] bg-[#E6EAF0]"
-            style={{ height: "calc(100vh - 140px)" }}
-          />
+          <div className={cn("grid gap-3", info.editable && "xl:grid-cols-[minmax(0,1fr)_300px]")}>
+            <iframe
+              ref={frame}
+              src={info.editable ? TEMPLATE_URL : `${TEMPLATE_URL}&mode=view`}
+              title={`CM report ${info.ticket.ticketCode}`}
+              className="w-full min-h-[600px] border border-[#D9DEE3] bg-[#E6EAF0]"
+              style={{ height: "calc(100vh - 140px)" }}
+            />
+            {info.editable && (
+              <aside
+                className="bg-white border border-[#D9DEE3] flex flex-col min-h-0 xl:sticky xl:top-3 self-start w-full"
+                style={{ maxHeight: "calc(100vh - 140px)" }}
+                aria-label="What to fill in"
+              >
+                <div className="px-4 pt-3 pb-2.5 border-b border-[#E9ECEF] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#2B3036]">
+                      <ListChecks className="w-4 h-4 text-[#1668AC]" /> What to fill in
+                    </h2>
+                    <span className="text-[12px] tabular-nums text-[#4B5563]">
+                      {filled} / {required.length}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#E9ECEF] overflow-hidden">
+                    <div
+                      className={cn("h-full rounded-full", filled === required.length ? "bg-[#0F7B5A]" : "bg-[#1668AC]")}
+                      style={{ width: `${required.length ? (filled / required.length) * 100 : 0}%` }}
+                    />
+                  </div>
+                  <p className="text-[11.5px] text-[#6B7280]">Click an item to go to it in the report.</p>
+                </div>
+                <ul className="overflow-y-auto py-1.5">
+                  {checklist.map((c, i) => (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        onClick={() => post({ type: "cm:focus", target: c.target })}
+                        className="w-full flex items-start gap-2 px-4 py-1.5 text-left text-[12.5px] hover:bg-[#F5F9FD]"
+                      >
+                        {c.state === "done" ? (
+                          <CheckCircle2 className="w-4 h-4 mt-px shrink-0 text-[#0F7B5A]" />
+                        ) : c.state === "missing" ? (
+                          <Circle className="w-4 h-4 mt-px shrink-0 text-[#D92D20]" />
+                        ) : (
+                          <CircleDashed className="w-4 h-4 mt-px shrink-0 text-[#8A94A0]" />
+                        )}
+                        <span className="min-w-0">
+                          <span className={cn(c.state === "done" ? "text-[#4B5563]" : c.state === "missing" ? "text-[#2B3036] font-medium" : "text-[#6B7280]")}>
+                            {c.label}
+                          </span>
+                          {(c.detail || c.state === "optional") && (
+                            <span className={cn("block text-[11.5px]", c.state === "missing" ? "text-[#B42318]" : "text-[#8A94A0]")}>
+                              {c.state === "optional" ? "Optional" : c.detail}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </aside>
+            )}
+          </div>
         )}
       </GridPage>
     </AppShell>

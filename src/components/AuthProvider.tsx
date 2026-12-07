@@ -18,6 +18,9 @@ function isSessionGuardedApi(input: RequestInfo | URL): boolean {
   }
 }
 
+/** sessionStorage key: why the user was signed out, shown once on the sign-in page. */
+export const SIGNED_OUT_NOTICE_KEY = "virtusms:signed-out-notice";
+
 /** Where to send a signed-out user, remembering the page they were on. */
 function loginPathFor(pathname: string): string {
   return pathname === "/" || pathname.startsWith("/login") ? "/login" : `/login?next=${encodeURIComponent(pathname)}`;
@@ -47,6 +50,10 @@ interface AuthContextValue {
   refreshAuth: () => Promise<void>;
   refreshLookups: () => Promise<void>;
   logout: () => Promise<void>;
+  /** Sign-out after the idle timeout (Settings → Session), in minutes; null while signed out. */
+  idleTimeoutMinutes: number | null;
+  /** Sign out because the session timed out; the sign-in page shows `notice`. */
+  expireSession: (notice: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -57,12 +64,15 @@ const AuthContext = createContext<AuthContextValue>({
   refreshAuth: async () => {},
   refreshLookups: async () => {},
   logout: async () => {},
+  idleTimeoutMinutes: null,
+  expireSession: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [lookups, setLookups] = useState<LookupsData | null>(null);
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number | null>(null);
   const pathname = usePathname();
   const router = useRouter();
   const { notify } = useToast();
@@ -89,6 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setUser(data.user);
+        setIdleTimeoutMinutes(data.session?.idleTimeoutMinutes ?? null);
         expiredNoticeShown.current = false;
         signingOut.current = false;
         await refreshLookups();
@@ -152,9 +163,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     router.replace("/login");
   }, [router]);
 
+  const expireSession = useCallback(async (notice: string) => {
+    if (!userRef.current) return;
+    expiredNoticeShown.current = true; // this notice replaces the generic "session expired" toast
+    try {
+      sessionStorage.setItem(SIGNED_OUT_NOTICE_KEY, notice);
+    } catch {
+      // storage blocked: the sign-in page just won't explain why
+    }
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    // The redirect effect sends them to /login?next=<this page>, so signing in brings them back.
+    setUser(null);
+    setLookups(null);
+  }, []);
+
   return (
     <AuthContext.Provider
-      value={{ user, loading, lookups, can, refreshAuth, refreshLookups, logout }}
+      value={{ user, loading, lookups, can, refreshAuth, refreshLookups, logout, idleTimeoutMinutes, expireSession }}
     >
       {children}
     </AuthContext.Provider>

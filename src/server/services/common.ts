@@ -1,6 +1,6 @@
 import { and, eq, getTableName, inArray, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { activities, attachments, customers, db, entityComments, roles, serviceNumbers, users } from "@/db";
+import { activities, customers, db, entityComments, roles, serviceNumbers, users } from "@/db";
 import { badRequest } from "@/server/http";
 
 /**
@@ -89,13 +89,7 @@ export async function customerContact(customerId: number | null | undefined) {
   return c?.email ? c : null;
 }
 
-/** Delete a record's Activity History and attachments (Drive copies best-effort). */
+/** Delete a record's Activity History. */
 export async function removeRecordArtifacts(entityType: string, entityId: number): Promise<void> {
-  const files = await db
-    .select({ id: attachments.id })
-    .from(attachments)
-    .where(and(eq(attachments.entityType, entityType), eq(attachments.entityId, entityId)));
-  const { deleteAttachmentRow } = await import("./attachments");
-  for (const f of files) await deleteAttachmentRow(f.id);
   await db.delete(activities).where(and(eq(activities.entityType, entityType), eq(activities.entityId, entityId)));
 }

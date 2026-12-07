@@ -20,7 +20,7 @@ type Detail = CorrectiveRecordDetail | PreventiveRecordDetail;
 
 /**
  * Full page of a Corrective / Preventive record (no pop-up window):
- * General Info | Corrective 1 | Corrective 2 | … — a tab unlocks when the one before it is finished.
+ * General Info | CM 1 | CM 2 | … (Preventive 1 | Preventive 2 | …) — a tab unlocks when the one before it is finished.
  * `?tab=info|<k>` picks the tab; `?open=<ticket or visit id>` (notification bell) opens that one's tab.
  */
 export function RecordPage({ kind }: { kind: MaintenanceKind }) {
@@ -34,6 +34,8 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
   const initialTabDone = useRef(false);
 
   const noun = kind === "corrective" ? "Corrective" : "Preventive";
+  /** Tab names: CM 1, CM 2 … on a Corrective record. */
+  const tabNoun = kind === "corrective" ? "CM" : "Preventive";
   const listPath = `/${kind}`;
 
   const load = useCallback(async () => {
@@ -119,9 +121,9 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
         : kind === "preventive" && item.scheduledDate
           ? `${item.status} · ${formatShortDate(item.scheduledDate)}`
           : s.part > 1
-            ? `${item.status} · with ${noun} ${item.sequence}`
+            ? `${item.status} · with ${tabNoun} ${item.sequence}`
             : item.status;
-      tabs.push({ key: String(s.sequence), label: `${noun} ${s.sequence}`, hint, locked: s.locked, done });
+      tabs.push({ key: String(s.sequence), label: `${tabNoun} ${s.sequence}`, hint, locked: s.locked, done });
     }
   }
 
@@ -160,7 +162,7 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
                 <p className="text-[12.5px] text-[#6B7280]">
                   {record.service.customerName ?? "No customer"} ·{" "}
                   {kind === "corrective"
-                    ? `${record.used} of ${record.quota} corrective tickets logged · ${record.done} resolved / closed`
+                    ? `${record.used} ${record.unlimited ? "(unlimited)" : `of ${record.quota}`} CM tickets used · ${record.done} resolved / closed`
                     : `${record.done} of ${record.quota} preventive visits completed`}
                 </p>
               </>
@@ -183,6 +185,7 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
                     tickets={tickets}
                     canWrite={can("maintenance:write")}
                     onSaved={reload}
+                    onOpenTab={(n) => choose(String(n))}
                   />
                 </div>
                 {data.slots.map((s) => {
@@ -199,6 +202,10 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
                           slot={(data as CorrectiveRecordDetail).slots[s.sequence - 1]}
                           isLast={Boolean(s.item) && s.item?.id === lastItemId}
                           available={freeFrom(s.sequence)}
+                          extendable={(() => {
+                            const t = (data as CorrectiveRecordDetail).slots[s.sequence - 1].item;
+                            return t ? freeFrom((t.sequence ?? s.sequence) + Math.max(1, t.ticketsUsed ?? 1)) : 0;
+                          })()}
                           onChanged={reload}
                           onOpenTab={(n) => choose(String(n))}
                         />

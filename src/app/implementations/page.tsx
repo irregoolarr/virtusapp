@@ -9,10 +9,10 @@ import { Mono, Pill, SegmentProgress } from "@/components/grid/cells";
 import { RecordModal } from "@/components/RecordModal";
 import { Dialog, TextButton } from "@/components/Dialog";
 import { ActivityHistory } from "@/components/records/ActivityHistory";
-import { AttachmentsPanel, uploadAttachments } from "@/components/records/AttachmentsPanel";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 import { IMPLEMENTATION_DEFAULT_MILESTONES, IMPLEMENTATION_STAGES, IMPLEMENTATION_TYPES, IMPL_DUE_SOON_DAYS } from "@/shared/constants";
 import { deadlineInfo, type DeadlineState } from "@/shared/deadline";
@@ -68,6 +68,7 @@ const emptyForm = {
 export default function ImplementationsPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const canWrite = can("delivery:write");
 
   const [items, setItems] = useState<Row[]>([]);
@@ -81,7 +82,6 @@ export default function ImplementationsPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [newMilestone, setNewMilestone] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   const [goingLive, setGoingLive] = useState<Row | null>(null);
   const [goLive, setGoLive] = useState({ notes: "", notifyCustomer: false });
@@ -154,7 +154,6 @@ export default function ImplementationsPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setPendingFiles([]);
     setNewMilestone("");
     const target = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     setForm({
@@ -221,13 +220,7 @@ export default function ImplementationsPage() {
         notify((await res.json().catch(() => ({}))).error || "Failed to save project", "error");
         return;
       }
-      if (!editing && pendingFiles.length > 0) {
-        const { item } = await res.json();
-        const failed = await uploadAttachments("implementation", item.id, pendingFiles);
-        if (failed.length) notify(`Project created, but these files failed: ${failed.join(", ")}`, "error");
-      }
       notify(editing ? "Project updated" : "Implementation project created");
-      setPendingFiles([]);
       setModalOpen(false);
       await refreshAll();
     } finally {
@@ -236,7 +229,7 @@ export default function ImplementationsPage() {
   };
 
   const deleteProject = async (r: Row | null) => {
-    if (!r || !window.confirm(`Delete ${r.projectCode}? Its history and attachments are deleted too.`)) return;
+    if (!r || !(await confirm({ title: "Delete implementation", message: `Delete ${r.projectCode}? It goes to the Recycle Bin with its history.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/implementations/${r.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Project deleted");
@@ -572,13 +565,6 @@ export default function ImplementationsPage() {
             </FieldLabel>
           )}
 
-          <AttachmentsPanel
-            entityType="implementation"
-            entityId={editing?.id ?? null}
-            canEdit={canWrite}
-            pending={pendingFiles}
-            onPendingChange={setPendingFiles}
-          />
           {canWrite && <FormActions onCancel={() => setModalOpen(false)} saving={saving} />}
         </form>
         {editing && <ActivityHistory entityType="implementation" entityId={editing.id} canEdit={canWrite} />}

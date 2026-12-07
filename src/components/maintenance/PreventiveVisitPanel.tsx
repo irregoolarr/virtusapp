@@ -5,7 +5,6 @@ import { CheckCheck, CheckSquare, Plus, Square, X } from "lucide-react";
 import { Pill } from "@/components/grid/cells";
 import { TextButton } from "@/components/Dialog";
 import { ActivityHistory } from "@/components/records/ActivityHistory";
-import { AttachmentsPanel } from "@/components/records/AttachmentsPanel";
 import { FieldLabel, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
@@ -328,7 +327,6 @@ export function PreventiveVisitPanel({
           )}
         </fieldset>
 
-        {!slot.locked && <AttachmentsPanel entityType="preventive" entityId={visit.id} canEdit={editable} />}
         {editable && (
           <div className="flex justify-end">
             <button type="submit" disabled={saving} className="px-4 py-2 rounded-sm bg-[#1668AC] hover:bg-[#0F4F86] text-white text-[13px] font-medium disabled:opacity-45">

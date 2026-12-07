@@ -3,6 +3,8 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/components/AuthProvider";
 import { ToastProvider } from "@/components/ToastProvider";
+import { ConfirmProvider } from "@/components/ConfirmProvider";
+import { SessionTimeout } from "@/components/SessionTimeout";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -19,7 +21,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "VMS",
   description:
-    "Unified platform for corrective & preventive maintenance, implementations, POCs, service numbers, RBAC, and scheduled email alerts.",
+    "Unified platform for corrective & preventive maintenance, implementations, POCs, service numbers, pipeline, RBAC, and scheduled email alerts.",
 };
 
 export default function RootLayout({
@@ -31,7 +33,12 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="font-sans antialiased bg-white text-[#18181A]">
         <ToastProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <ConfirmProvider>
+            <AuthProvider>
+              {children}
+              <SessionTimeout />
+            </AuthProvider>
+          </ConfirmProvider>
         </ToastProvider>
       </body>
     </html>

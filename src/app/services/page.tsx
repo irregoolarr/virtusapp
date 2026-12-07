@@ -12,8 +12,9 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { MAINTENANCE_MAX_SLOTS, SERVICE_STATUSES, SLA_TIERS, type ServiceType } from "@/shared/constants";
+import { CM_OPTIONS, MAINTENANCE_MAX_SLOTS, SERVICE_STATUSES, SLA_TIERS, isUnlimitedCm, type ServiceType } from "@/shared/constants";
 import { choiceFromTypes, servicePrice, serviceStatus, serviceTypeSummary, typeChoiceProblem, typesFromChoice } from "@/shared/serviceRules";
 import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
 import { useOpenFromLink } from "@/components/useOpenFromLink";
@@ -33,6 +34,8 @@ const emptyForm = {
   preventive: false,
   corrective: false,
   slaTier: "24x7 Platinum",
+  // CM Option: Standard / Managed Service use the CM amount; Unlimited has no CM limit.
+  cmOption: "Standard",
   // Price Service breakdown (each part shows only while its type is ticked); the total is calculated.
   installPriceIdr: 0,
   pmPriceIdr: 0,
@@ -76,6 +79,7 @@ const checkboxClass = "h-4 w-4 shrink-0 accent-[#1668AC]";
 export default function ServicesPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const router = useRouter();
   const [items, setItems] = useState<ServiceRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -152,6 +156,7 @@ export default function ServicesPage() {
       title: row.title,
       ...choiceFromTypes(row.serviceTypes),
       slaTier: row.slaTier,
+      cmOption: row.cmOption,
       installPriceIdr: row.installPriceIdr,
       pmPriceIdr: row.pmPriceIdr,
       pmCount: row.pmCount || 4,
@@ -178,6 +183,7 @@ export default function ServicesPage() {
   const formPrice = servicePrice({ serviceTypes: typesFromChoice(form), ...form });
   const showPm = form.maintenance && form.preventive;
   const showCm = form.maintenance && form.corrective;
+  const cmUnlimited = isUnlimitedCm(form.cmOption);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,11 +199,12 @@ export default function ServicesPage() {
         title: form.title,
         serviceTypes: typesFromChoice(form),
         slaTier: form.slaTier,
+        cmOption: form.cmOption,
         installPriceIdr: Number(form.installPriceIdr) || 0,
         pmPriceIdr: Number(form.pmPriceIdr) || 0,
         pmCount: Number(form.pmCount) || 0,
         cmPriceIdr: Number(form.cmPriceIdr) || 0,
-        cmCount: Number(form.cmCount) || 0,
+        cmCount: cmUnlimited ? 0 : Number(form.cmCount) || 0,
         startDate: form.startDate,
         endDate: form.endDate,
         customerId: Number(form.customerId),
@@ -241,7 +248,7 @@ export default function ServicesPage() {
   };
 
   const deleteRow = async (row: ServiceRow | null) => {
-    if (!row || !window.confirm(`Delete ${row.serviceNumber}?`)) return;
+    if (!row || !(await confirm({ title: "Delete service number", message: `Delete ${row.serviceNumber}? It goes to the Recycle Bin with its Preventive / Corrective records.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/services/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Service number removed");
@@ -291,6 +298,7 @@ export default function ServicesPage() {
     },
     { key: "productName", header: "Product & Solution", width: 170 },
     { key: "slaTier", header: "SLA Tier", width: 120 },
+    { key: "cmOption", header: "CM Option", width: 130 },
     { key: "picName", header: "Assigned PIC", width: 150 },
   ];
 
@@ -349,12 +357,14 @@ export default function ServicesPage() {
                   ["Service Type", serviceTypeSummary(r.serviceTypes)],
                   ["Product & Solution", r.productName],
                   ["SLA Tier", r.slaTier],
+                  ...(r.serviceTypes.includes("Corrective") ? ([["CM Option", r.cmOption]] as Array<[string, string]>) : []),
                   [
                     "Price Breakdown",
                     [
                       r.serviceTypes.includes("Installation") && `Installation ${formatCurrency(r.installPriceIdr)}`,
                       r.serviceTypes.includes("Preventive") && `PM ${formatCurrency(r.pmPriceIdr)} (${r.pmCount} visits)`,
-                      r.serviceTypes.includes("Corrective") && `CM ${formatCurrency(r.cmPriceIdr)} (${r.cmCount} tickets)`,
+                      r.serviceTypes.includes("Corrective") &&
+                        `CM ${formatCurrency(r.cmPriceIdr)} (${isUnlimitedCm(r.cmOption) ? "unlimited tickets" : `${r.cmCount} tickets`})`,
                     ]
                       .filter(Boolean)
                       .join(" · "),
@@ -527,17 +537,24 @@ export default function ServicesPage() {
                   <FieldLabel label="CM Price (IDR)">
                     <MoneyInput value={form.cmPriceIdr} onChange={(v) => set("cmPriceIdr", v)} />
                   </FieldLabel>
-                  <FieldLabel label="Amount of CM (tickets)" required>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      max={MAINTENANCE_MAX_SLOTS}
-                      value={form.cmCount}
-                      onChange={(e) => set("cmCount", Number(e.target.value))}
-                      className={inputClass}
-                    />
-                  </FieldLabel>
+                  {cmUnlimited ? (
+                    <div className="space-y-1.5">
+                      <span className="text-[12px] font-medium text-[#4B5563]">Amount of CM (tickets)</span>
+                      <div className="flex min-h-[36px] items-center text-[13px] text-[#2B3036]">Unlimited (CM Option)</div>
+                    </div>
+                  ) : (
+                    <FieldLabel label="Amount of CM (tickets)" required>
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        max={MAINTENANCE_MAX_SLOTS}
+                        value={form.cmCount}
+                        onChange={(e) => set("cmCount", Number(e.target.value))}
+                        className={inputClass}
+                      />
+                    </FieldLabel>
+                  )}
                 </div>
               )}
               {(showPm || showCm) && (
@@ -545,7 +562,7 @@ export default function ServicesPage() {
                   The amounts set the tabs on this service&apos;s records:
                   {showPm && ` Preventive 1–${form.pmCount || 0} (visits spread over the contract)`}
                   {showPm && showCm && ";"}
-                  {showCm && ` Corrective 1–${form.cmCount || 0}`}.
+                  {showCm && (cmUnlimited ? " CM tabs as needed (unlimited)" : ` CM 1–${form.cmCount || 0}`)}.
                 </p>
               )}
               <dl className="border-t border-[#E9ECEF] pt-2.5 space-y-1 text-[13px]">
@@ -570,15 +587,26 @@ export default function ServicesPage() {
                 <Pill tone={STATUS_TONE[formStatus]}>{formStatus}</Pill>
               </div>
             </div>
-            <FieldLabel label="SLA Tier">
-              <select value={form.slaTier} onChange={(e) => set("slaTier", e.target.value)} className={inputClass}>
-                {SLA_TIERS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
+            <div className="grid grid-cols-2 gap-3">
+              <FieldLabel label="SLA Tier">
+                <select value={form.slaTier} onChange={(e) => set("slaTier", e.target.value)} className={inputClass}>
+                  {SLA_TIERS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+              <FieldLabel label="CM Option">
+                <select value={form.cmOption} onChange={(e) => set("cmOption", e.target.value)} className={inputClass}>
+                  {CM_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
           </div>
           <p className="-mt-2 text-[12px] text-[#6B7280]">
             Status is automatic: Active when created, Expiring Soon once 3 months or less are left to the End Date, Expired when the End Date is reached.

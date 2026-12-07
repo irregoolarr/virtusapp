@@ -9,9 +9,10 @@ import { KpiStrip } from "@/components/dashboard/KpiCard";
 import { DataGrid, GridPage, GridSelect, GridTabs, type GridColumn } from "@/components/grid/DataGrid";
 import { Mono, Pill, severityTone } from "@/components/grid/cells";
 import { ChartCard, EmptyChart } from "@/components/dashboard/ChartCard";
+import { DonutChart } from "@/components/dashboard/DonutChart";
 import { GroupedBarChart, StackedBarChart } from "@/components/dashboard/BarCharts";
 import { SERIES } from "@/components/dashboard/chartUtils";
-import { formatCurrency, formatDateTime, formatShortDate } from "@/lib/utils";
+import { formatCurrency, formatCurrencyCompact, formatDateTime, formatShortDate, formatUsd } from "@/lib/utils";
 import type { ExchangeRateInfo } from "@/shared/types";
 
 interface DashboardPayload {
@@ -24,11 +25,14 @@ interface DashboardPayload {
     activeImplementations: number;
     activePocs: number;
     approvedPocs: number;
+    closedDealValue: number;
+    openPipelineValue: number;
     activeServices: number;
     expiringServices: number;
     activeServiceValueIdr: number;
     scheduledEvents: number;
   };
+  pipelineByStage: Array<{ stage: string; count: number; value: number }>;
   incidentsByCustomer: Array<{ customer: string; total: number; open: number }>;
   upcomingWorkload: Array<{ weekStart: string; preventive: number; corrective: number; reminders: number }>;
   recentCorrective: Array<{ id: number; ticketCode: string; title: string; severity: string; status: string; dueDate: string | null }>;
@@ -39,6 +43,8 @@ interface DashboardPayload {
 
 const TABS = ["Overview", "Maintenance", "Alerts & Reminders"] as const;
 type Tab = (typeof TABS)[number];
+
+const STAGE_COLORS = [SERIES.blue, SERIES.orange, SERIES.aqua, SERIES.yellow];
 
 
 
@@ -82,6 +88,19 @@ export default function DashboardPage() {
 
 
   const m = data?.metrics;
+  const toUsd = (idr: number) => (fx ? ` ≈ ${formatUsd(idr / fx.rate)}` : "");
+
+  const pipelineSlices = useMemo(
+    () =>
+      (data?.pipelineByStage ?? []).map((s, i) => ({
+        label: s.stage,
+        value: s.value,
+        color: STAGE_COLORS[i % STAGE_COLORS.length],
+        meta: `${s.count} deal${s.count === 1 ? "" : "s"}`,
+      })),
+    [data]
+  );
+  const pipelineTotal = pipelineSlices.reduce((s, x) => s + x.value, 0);
 
   const incidentRows = useMemo(
     () =>
@@ -210,6 +229,20 @@ export default function DashboardPage() {
         {tab === "Overview" && (
           <>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {can("pipeline:read") && (
+                <ChartCard
+                  title="Pipeline by stage"
+                  subtitle={`${formatCurrency(pipelineTotal)} total${toUsd(pipelineTotal)} · ${formatCurrency(m?.closedDealValue ?? 0)} closed`}
+                  href="/pipeline"
+                >
+                  {pipelineTotal > 0 ? (
+                    <DonutChart slices={pipelineSlices} centerLabel="Total pipeline" formatValue={formatCurrencyCompact} />
+                  ) : (
+                    <EmptyChart message="No pipeline deals yet" />
+                  )}
+                </ChartCard>
+              )}
+
               <ChartCard
                 title="Incidents by customer"
                 subtitle={`${totalIncidents} tickets · ${m?.openCorrective ?? 0} open`}

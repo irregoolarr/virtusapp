@@ -4,6 +4,9 @@ import React, { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+/** Open dialogs, newest last: ESC closes only the top one (e.g. a confirmation over a form). */
+const openDialogs: symbol[] = [];
+
 /**
  * Small modal window (Multisort picker, Resolve, unsaved-changes prompt...).
  * ESC closes it and does not reach dialogs/drawers underneath.
@@ -24,27 +27,37 @@ export function Dialog({
   width?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Callers pass a new onClose on every render; keep the latest without re-running the effect below,
+  // which would move the focus back to the first field on every keystroke.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
+    const id = Symbol("dialog");
+    openDialogs.push(id);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && openDialogs[openDialogs.length - 1] === id) {
         e.stopImmediatePropagation();
         e.preventDefault();
-        onClose();
+        closeRef.current();
       }
     };
     // Capture phase so this runs before the record drawer's ESC handler.
     window.addEventListener("keydown", onKey, true);
+    // Focus once, when the dialog opens.
     const focusable = panelRef.current?.querySelector<HTMLElement>("textarea, input, select, button[data-autofocus]");
     focusable?.focus();
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      openDialogs.splice(openDialogs.indexOf(id), 1);
+    };
+  }, [open]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-start sm:items-center justify-center bg-black/30 p-4" role="presentation">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/30 p-4" role="presentation">
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}

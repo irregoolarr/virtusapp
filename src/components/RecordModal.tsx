@@ -5,6 +5,7 @@ import { Send, Trash2, X } from "lucide-react";
 import { Dialog, TextButton } from "@/components/Dialog";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, formatDateTime, getInitials } from "@/lib/utils";
 
 interface CommentRow {
@@ -23,7 +24,7 @@ interface RecordModalProps {
   title: string;
   subtitle?: string;
   onClose: () => void;
-  entityType?: "corrective" | "preventive" | "implementation" | "poc" | "customer";
+  entityType?: "corrective" | "preventive" | "implementation" | "poc" | "pipeline" | "customer";
   entityId?: number | null;
   canDelete?: boolean;
   onDelete?: () => Promise<void> | void;
@@ -91,6 +92,7 @@ export function RecordModal({
   const [sendingComment, setSendingComment] = useState(false);
   const { user } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -135,7 +137,7 @@ export function RecordModal({
   };
 
   const removeComment = async (id: number) => {
-    if (!window.confirm("Delete this comment? This cannot be undone.")) return;
+    if (!(await confirm({ title: "Delete comment", message: "Delete this comment? This cannot be undone.", tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/comments/${id}`, { method: "DELETE" });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));

@@ -1,14 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Mail, Send, ShieldAlert } from "lucide-react";
+import { Clock, Mail, Send, ShieldAlert } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { FieldLabel, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { DEFAULT_SESSION_TIMEOUT_MINUTES, SESSION_TIMEOUT_OPTIONS, sessionTimeoutLabel } from "@/shared/constants";
 
 export default function SettingsPage() {
-  const { user, can } = useAuth();
+  const { user, can, refreshAuth } = useAuth();
   const { notify } = useToast();
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
@@ -32,12 +33,15 @@ export default function SettingsPage() {
     currencySymbol: "Rp",
   });
 
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(DEFAULT_SESSION_TIMEOUT_MINUTES);
+
   const loadSettings = useCallback(async () => {
     const res = await fetch("/api/settings", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
       if (data.smtp) setSmtp(data.smtp);
       if (data.ops) setOps(data.ops);
+      if (data.session) setIdleTimeoutMinutes(data.session.idleTimeoutMinutes);
     }
   }, []);
 
@@ -62,13 +66,15 @@ export default function SettingsPage() {
             defaultSlaWarningDays: Number(ops.defaultSlaWarningDays),
             autoEscalateCriticalMinutes: Number(ops.autoEscalateCriticalMinutes),
           },
+          session: { idleTimeoutMinutes },
         }),
       });
       if (!res.ok) {
         notify("Failed to save settings", "error");
         return;
       }
-      notify("SMTP & operational settings saved to PostgreSQL");
+      notify("Settings saved");
+      void refreshAuth(); // this browser picks up a new session timeout right away
     } finally {
       setSaving(false);
     }
@@ -233,6 +239,33 @@ export default function SettingsPage() {
                     }
                     className={inputClass}
                   />
+                </FieldLabel>
+              </div>
+            </div>
+
+            <div className="rounded-sm border border-[#D9DEE3] bg-white p-6 space-y-4">
+              <div>
+                <h2 className="text-[17px] font-semibold text-[#2B3036] flex items-center gap-2">
+                  <Clock className="w-4 h-4" /> Session
+                </h2>
+                <p className="mt-1 text-[12.5px] text-[#6B7280]">
+                  Everyone is signed out after this long without using the app (no clicks, typing or scrolling).
+                  A warning appears in the middle of the screen one minute before, with a button to stay signed in.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <FieldLabel label="Sign out after inactivity">
+                  <select
+                    value={idleTimeoutMinutes}
+                    onChange={(e) => setIdleTimeoutMinutes(Number(e.target.value))}
+                    className={inputClass}
+                  >
+                    {SESSION_TIMEOUT_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {sessionTimeoutLabel(m)}
+                      </option>
+                    ))}
+                  </select>
                 </FieldLabel>
               </div>
             </div>

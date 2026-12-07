@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray } from "drizzle-orm";
-import { businessPartners, customers, db, pocRecords, products, users } from "@/db";
+import { businessPartners, customers, db, pipelineDeals, pocRecords, products, users } from "@/db";
 import { formatForEmail } from "@/lib/utils";
 import { badRequest, definedFields, notFound, serialize } from "@/server/http";
 import { POC_DUE_SOON_DAYS, isPocFinished } from "@/shared/constants";
@@ -166,7 +166,7 @@ export async function deletePoc(id: number, actorId: number | null = null): Prom
   await moveToRecycleBin("poc", id, actorId);
 }
 
-// ---- Decide: Success (→ Approved) / Extended / Dropped ---------------------------
+// ---- Decide: Success (→ Approved, optional pipeline deal) / Extended / Dropped -----
 
 export async function decidePoc(id: number, d: z.output<typeof pocDecideSchema>, actorId: number) {
   const before = await getPoc(id);
@@ -230,7 +230,29 @@ export async function decidePoc(id: number, d: z.output<typeof pocDecideSchema>,
     });
   }
 
-  return { item: serialize(after) };
+  let deal: { id: number; dealCode: string } | null = null;
+  if (d.outcome === "Success" && d.createDeal) {
+    const seq = await nextSequence(pipelineDeals.id);
+    const [created] = await db
+      .insert(pipelineDeals)
+      .values({
+        id: seq,
+        dealCode: nextFormattedCode("PIP", seq),
+        title: after.title,
+        description: `From approved POC ${code}.\n\n${d.decisionNotes}`,
+        stage: "Negotiation",
+        dealValueIdr: d.dealValueIdr,
+        probabilityPct: 60,
+        customerId: after.customerId,
+        partnerId: after.partnerId,
+        productId: after.productId,
+        ownerId: after.leadUserId ?? actorId,
+      })
+      .returning({ id: pipelineDeals.id, dealCode: pipelineDeals.dealCode });
+    deal = created;
+    await logActivity({ ...base, type: "Update", category: "Pipeline Deal", subject: `Pipeline deal ${created.dealCode} created from ${code}` });
+  }
+  return { item: serialize(after), deal };
 }
 
 // ---- Review date monitoring -----------------------------------------------------

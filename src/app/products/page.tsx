@@ -10,6 +10,7 @@ import { RecordModal } from "@/components/RecordModal";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { formatCurrency } from "@/lib/utils";
 import type { ProductItem } from "@/shared/types";
 
@@ -18,6 +19,7 @@ type ProductRow = ProductItem;
 export default function ProductsPage() {
   const { user, lookups, can, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [items, setItems] = useState<ProductRow[]>([]);
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("ALL");
@@ -142,7 +144,7 @@ export default function ProductsPage() {
   };
 
   const deleteRow = async (row: ProductRow | null) => {
-    if (!row || !window.confirm(`Delete ${row.name}?`)) return;
+    if (!row || !(await confirm({ title: "Delete product", message: `Delete ${row.name}? It goes to the Recycle Bin.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/products/${row.id}`, { method: "DELETE" });
     if (res.ok) {
       notify("Product removed");

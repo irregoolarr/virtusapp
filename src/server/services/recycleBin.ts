@@ -6,7 +6,7 @@
 // the normal DELETE. Restore re-inserts the copies with the same id and code
 // (jsonb_populate_record keeps every column's type) and re-links those rows.
 // List, dashboard, report and alert queries are unchanged: a binned record simply
-// isn't in its table. Its Activity History, attachments and notes are keyed by
+// isn't in its table. Its Activity History and notes are keyed by
 // (entity_type, entity_id), so they stay in place and are only removed on purge.
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, deletedRecords, entityComments, users } from "@/db";
@@ -25,6 +25,7 @@ export const BIN_MODULES = {
   preventive: { table: "preventive_maintenances", label: "Preventive", permission: "maintenance:delete" },
   implementation: { table: "implementations", label: "Implementation", permission: "delivery:delete" },
   poc: { table: "poc_records", label: "POC", permission: "delivery:delete" },
+  pipeline: { table: "pipeline_deals", label: "Pipeline", permission: "pipeline:delete" },
   customer: { table: "customers", label: "Customer", permission: "customers:delete" },
   partner: { table: "business_partners", label: "Business Partner", permission: "customers:delete" },
   service: { table: "service_numbers", label: "Service Number", permission: "services:delete" },
@@ -39,6 +40,7 @@ const TABLES: Record<string, { one: string; many: string; code?: string; title?:
   preventive_maintenances: { one: "preventive visit", many: "preventive visits", code: "plan_code", title: "title", entity: "preventive" },
   implementations: { one: "implementation", many: "implementations", code: "project_code", title: "title", entity: "implementation" },
   poc_records: { one: "POC", many: "POCs", code: "poc_code", title: "title", entity: "poc" },
+  pipeline_deals: { one: "pipeline deal", many: "pipeline deals", code: "deal_code", title: "title", entity: "pipeline" },
   customers: { one: "customer", many: "customers", code: "code", title: "name", entity: "customer" },
   business_partners: { one: "business partner", many: "business partners", code: "code", title: "name" },
   service_numbers: { one: "service number", many: "service numbers", code: "service_number", title: "title" },
@@ -245,7 +247,7 @@ export async function restoreFromRecycleBin(user: AuthenticatedUser, entryId: nu
   return { notes };
 }
 
-/** Remove the entry for good, with the Activity History, attachments and notes it kept. */
+/** Remove the entry for good, with the Activity History and notes it kept. */
 async function purgeEntry(entry: typeof deletedRecords.$inferSelect): Promise<void> {
   const payload = entry.payload as BinPayload;
   await db.delete(deletedRecords).where(eq(deletedRecords.id, entry.id));

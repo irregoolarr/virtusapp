@@ -32,6 +32,8 @@ export const IMPLEMENTATION_STAGES = ["Kickoff", "Configuration", "UAT / Staging
 export const POC_STAGES = ["Scoping", "Active Trial", "Evaluation", "Approved"] as const;
 export const POC_OUTCOMES = ["Pending", "Success", "Extended", "Dropped"] as const;
 
+export const PIPELINE_STAGES = ["Contacted", "Negotiation", "Offer Sent", "Deal Closed"] as const;
+
 
 export const CUSTOMER_TIERS = ["Enterprise", "Mid-Market", "SMB"] as const;
 export const CUSTOMER_STATUSES = ["Active", "Onboarding", "Prospect", "Inactive"] as const;
@@ -41,6 +43,13 @@ export const PARTNER_TIERS = ["Platinum", "Gold", "Silver", "Authorized"] as con
 export const PARTNER_STATUSES = ["Active", "Onboarding", "Inactive"] as const;
 
 export const SLA_TIERS = ["24x7 Platinum", "8x5 Gold", "Standard"] as const;
+/**
+ * CM Option of a service. Standard and Managed Service allow the CM amount of tickets; Unlimited has no
+ * limit (the Corrective record always has one more free tab).
+ */
+export const CM_OPTIONS = ["Standard", "Managed Service", "Unlimited"] as const;
+export type CmOption = (typeof CM_OPTIONS)[number];
+export const isUnlimitedCm = (option: string | null | undefined) => option === "Unlimited";
 
 /** Never typed in: a service's status follows its End Date (see shared/serviceRules.ts). */
 export const SERVICE_STATUSES = ["Active", "Expiring Soon", "Expired"] as const;
@@ -78,18 +87,24 @@ export const EVENT_TYPES = [
   "Weekly Report",
   "Custom Event",
 ] as const;
-export const EVENT_MODULES = ["corrective", "preventive", "implementation", "poc", "service", "general"] as const;
+export const EVENT_MODULES = ["corrective", "preventive", "implementation", "poc", "service", "pipeline", "general"] as const;
 export const EVENT_RECURRENCES = ["Once", "Daily", "Weekly", "Monthly"] as const;
 export const EVENT_STATUSES = ["Scheduled", "Sent", "Paused", "Failed"] as const;
 
 export const AVAILABILITIES = ["Online", "On Duty", "Away", "Offline"] as const;
 
-export const COMMENT_ENTITY_TYPES = ["corrective", "preventive", "implementation", "poc", "customer"] as const;
+/** Sign out after this many minutes without activity (Settings → Session). */
+export const SESSION_TIMEOUT_OPTIONS = [15, 30, 60, 120, 240, 480, 1440] as const;
+export const DEFAULT_SESSION_TIMEOUT_MINUTES = 60;
+export function sessionTimeoutLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes % 1440 === 0) return `${minutes / 1440} day${minutes === 1440 ? "" : "s"}`;
+  const hours = minutes / 60;
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+}
 
-/** Max upload size through the app (stored in PostgreSQL, or relayed to Google Drive). */
-export const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
-/** Max size for files uploaded directly from the browser to Google Drive. */
-export const ATTACHMENT_MAX_BYTES_DRIVE = 100 * 1024 * 1024;
+export const COMMENT_ENTITY_TYPES = ["corrective", "preventive", "implementation", "poc", "pipeline", "customer"] as const;
+
 /** File types the app will show inline (preview); everything else is download-only. */
 export const PREVIEWABLE_MIME = ["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain", "text/csv"] as const;
 

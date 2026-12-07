@@ -101,6 +101,11 @@ export type PocItem = Row<typeof db.pocRecords> &
   AssigneeRef &
   Commentable & { partnerName: string | null; productName: string | null };
 
+export type PipelineItem = Row<typeof db.pipelineDeals> &
+  CustomerRef &
+  AssigneeRef &
+  Commentable & { partnerName: string | null; productName: string | null };
+
 export type ChecklistItem = PreventiveItem["checklist"][number];
 export type MilestoneItem = ImplementationItem["milestones"][number];
 
@@ -171,8 +176,13 @@ export interface MaintenanceRecordBase {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
-  /** Tabs the service allows: its CM amount (Corrective) or PM amount (Preventive). */
+  /**
+   * Tabs the service allows: its CM amount (Corrective) or PM amount (Preventive). With CM Option
+   * Unlimited: the tabs used so far plus one.
+   */
   quota: number;
+  /** Corrective record of a service with CM Option Unlimited: no ticket limit. */
+  unlimited: boolean;
   service: ServiceItem;
 }
 
@@ -268,15 +278,10 @@ export interface LookupsData {
   services: Array<{ id: number; serviceNumber: string; title: string; customerId: number; serviceTypes: ServiceType[] }>;
   users: Array<{ id: number; name: string; email: string; jobTitle: string; avatarColor: string; availability: string; isActive: boolean }>;
   roles: Array<{ id: number; name: string; slug: string }>;
-  badges: { corrective: number; preventive: number; events: number };
+  badges: { corrective: number; preventive: number; pipeline: number; events: number };
 }
 
 export type ActivityItem = Wire<(typeof db.activities)["$inferSelect"]> & { actorName: string | null };
-
-export type AttachmentItem = Omit<
-  Wire<(typeof db.attachments)["$inferSelect"]>,
-  "content" | "driveFileId"
-> & { uploadedByName: string | null };
 
 export interface ExchangeRateInfo {
   /** Rupiah per 1 USD (BI middle rate when official). */

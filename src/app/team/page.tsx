@@ -10,6 +10,7 @@ import { RecordModal } from "@/components/RecordModal";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, getInitials } from "@/lib/utils";
 import type { PermissionDefinition, RoleItem, TeamMember } from "@/shared/types";
 
@@ -20,6 +21,7 @@ type PermDef = PermissionDefinition;
 export default function TeamRbacPage() {
   const { user, can, refreshAuth, refreshLookups } = useAuth();
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [tab, setTab] = useState<"members" | "roles" | "scopes" | "groups">("members");
   const [team, setTeam] = useState<TeamUserRow[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
@@ -151,9 +153,11 @@ export default function TeamRbacPage() {
 
   const removeUser = async (u: TeamUserRow | null) => {
     if (!u) return;
-    const ok = window.confirm(
-      `Delete ${u.name} (${u.email})?\n\nThis cannot be undone. Tickets and records they own or are assigned to are kept, but will show no owner. To keep their history, set Account to Disabled instead.`
-    );
+    const ok = await confirm({
+      title: "Delete team member",
+      message: `Delete ${u.name} (${u.email})?\n\nThis cannot be undone. Tickets and records they own or are assigned to are kept, but will show no owner. To keep their history, set Account to Disabled instead.`,
+      tone: "danger", confirmLabel: "Delete",
+    });
     if (!ok) return;
     const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
@@ -168,7 +172,7 @@ export default function TeamRbacPage() {
 
   const removeRole = async (r: RoleRow | null) => {
     if (!r) return;
-    if (!window.confirm(`Delete the role "${r.name}"?\n\nThis cannot be undone.`)) return;
+    if (!(await confirm({ title: "Delete role", message: `Delete the role "${r.name}"?\n\nThis cannot be undone.`, tone: "danger", confirmLabel: "Delete" }))) return;
     const res = await fetch(`/api/roles/${r.id}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
