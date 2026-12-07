@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
 import {
   businessPartners,
   correctiveMaintenances,
@@ -67,13 +67,17 @@ export async function listCorrective(where?: SQL): Promise<CorrectiveItem[]> {
   return rows.map(({ item, ...refs }) => serialize({ ...item, ...refs, commentCount: commentMap.get(item.id) ?? 0 }));
 }
 
-async function getTicket(id: number): Promise<CorrectiveRow> {
+export async function getTicket(id: number): Promise<CorrectiveRow> {
   const [row] = await db.select().from(correctiveMaintenances).where(eq(correctiveMaintenances.id, id)).limit(1);
   if (!row) throw notFound();
   return row;
 }
 
-
+/** "Corrective 3" or "Corrective 3–4" when the problem used two tickets. */
+export function tabLabel(sequence: number | null, ticketsUsed: number | null): string {
+  const n = Math.max(1, ticketsUsed ?? 1);
+  return sequence ? (n > 1 ? `Corrective ${sequence}–${sequence + n - 1}` : `Corrective ${sequence}`) : "Corrective";
+}
 
 // ---- Validation --------------------------------------------------------------
 
@@ -83,32 +87,34 @@ function requireResolution(status: string | undefined, detail: string | null | u
   }
 }
 
-/** Ticket of tab `sequence` on a record, if logged. */
-async function ticketAt(recordId: number, sequence: number) {
+const lastTab = sql<number>`${correctiveMaintenances.sequence} + coalesce(${correctiveMaintenances.ticketsUsed}, 1) - 1`;
+
+/** The ticket filling tab `sequence` on a record (its own tab, or a later one it also uses), if any. */
+async function ticketCovering(recordId: number, sequence: number) {
   const [row] = await db
     .select()
     .from(correctiveMaintenances)
-    .where(and(eq(correctiveMaintenances.recordId, recordId), eq(correctiveMaintenances.sequence, sequence)))
+    .where(and(eq(correctiveMaintenances.recordId, recordId), lte(correctiveMaintenances.sequence, sequence), sql`${lastTab} >= ${sequence}`))
+    .orderBy(desc(correctiveMaintenances.sequence))
     .limit(1);
   return row ?? null;
 }
 
-/** Corrective k can only be worked on once Corrective k-1 is resolved or closed. */
-async function assertUnlocked(recordId: number | null, sequence: number | null): Promise<void> {
+/** Corrective k can only be worked on once the ticket on tab k-1 is resolved or closed. */
+export async function assertUnlocked(recordId: number | null, sequence: number | null): Promise<void> {
   if (!recordId || !sequence || sequence <= 1) return;
-  const previous = await ticketAt(recordId, sequence - 1);
+  const previous = await ticketCovering(recordId, sequence - 1);
   if (!previous || !isCorrectiveDone(previous.status)) {
     throw badRequest(`Corrective ${sequence} is locked until Corrective ${sequence - 1} is resolved or closed`);
   }
 }
 
-
-
 // ---- Create / update / delete ---------------------------------------------------
 
 /**
  * Log the ticket of tab `sequence` on a Corrective record. Customer, service and product come from the
- * record's Service Number; the tab must be within the service's CM amount and unlocked.
+ * record's Service Number. The problem uses `ticketsUsed` of the service's CM tickets, so it fills tabs
+ * sequence .. sequence + ticketsUsed - 1: they must all be free, within the CM amount, and unlocked.
  */
 export async function createCorrective(d: CreateInput, actorId: number) {
   requireResolution(d.status, d.resolutionDetail);
@@ -123,13 +129,24 @@ export async function createCorrective(d: CreateInput, actorId: number) {
   if (!found) throw badRequest("Corrective record not found");
   const { record, service } = found;
   const quota = service.cmCount ?? 0;
+  const last = d.sequence + d.ticketsUsed - 1;
   if (d.sequence > quota) {
     throw badRequest(
       `${service.serviceNumber} allows ${quota} corrective ticket${quota === 1 ? "" : "s"}. Raise the CM amount on the Service Number to log Corrective ${d.sequence}.`
     );
   }
-  const taken = await ticketAt(record.id, d.sequence);
-  if (taken) throw new ApiError(409, `Corrective ${d.sequence} is already logged (${taken.ticketCode})`);
+  if (last > quota) {
+    const left = quota - d.sequence + 1;
+    throw badRequest(
+      `Only ${left} CM ticket${left === 1 ? " is" : "s are"} available from Corrective ${d.sequence} (the CM amount on ${service.serviceNumber} is ${quota}).`
+    );
+  }
+  const [taken] = await db
+    .select({ ticketCode: correctiveMaintenances.ticketCode, sequence: correctiveMaintenances.sequence })
+    .from(correctiveMaintenances)
+    .where(and(eq(correctiveMaintenances.recordId, record.id), lte(correctiveMaintenances.sequence, last), sql`${lastTab} >= ${d.sequence}`))
+    .limit(1);
+  if (taken) throw new ApiError(409, `Corrective ${Math.max(d.sequence, taken.sequence ?? d.sequence)} is already used by ${taken.ticketCode}`);
   await assertUnlocked(record.id, d.sequence);
 
   const now = new Date();
@@ -159,6 +176,8 @@ export async function createCorrective(d: CreateInput, actorId: number) {
       assigneeId: d.assigneeId ?? record.assigneeId ?? service.picUserId ?? actorId,
       recordId: record.id,
       sequence: d.sequence,
+      ticketsUsed: d.ticketsUsed,
+      ticketsReason: d.ticketsReason,
     })
     .returning()
     .catch((err) => {
@@ -173,8 +192,8 @@ export async function createCorrective(d: CreateInput, actorId: number) {
     entityId: created.id,
     type: "Update",
     category: "Ticket Logged",
-    subject: `${code} has been logged as Corrective ${d.sequence} of ${record.recordCode} (${created.severity}, via ${created.source})`,
-    body: `${service.serviceNumber} · ${created.category} / ${created.subcategory}\n\n${created.description}`,
+    subject: `${code} has been logged as ${tabLabel(d.sequence, d.ticketsUsed)} of ${record.recordCode} (${created.severity}, via ${created.source})`,
+    body: `${service.serviceNumber} · ${created.category} / ${created.subcategory}\nCM tickets used: ${d.ticketsUsed} — ${d.ticketsReason}\n\n${created.description}`,
     actorId,
   });
   const assignee = await userContact(created.assigneeId);
@@ -296,7 +315,16 @@ export async function deleteCorrective(id: number, actorId: number | null = null
 
 // ---- Lifecycle actions: Resolve → Close, or Reopen ---------------------------------
 
-export async function resolveCorrective(id: number, d: z.output<typeof resolveSchema>, actorId: number) {
+/**
+ * Resolve a ticket. From the CM report, `report` carries the generated PDF: it is attached to the
+ * customer's email.
+ */
+export async function resolveCorrective(
+  id: number,
+  d: z.output<typeof resolveSchema>,
+  actorId: number,
+  report?: { fileName: string; pdf: Buffer }
+) {
   const before = await getTicket(id);
   await assertUnlocked(before.recordId, before.sequence);
   if (isCorrectiveDone(before.status)) throw badRequest(`${before.ticketCode} is already ${before.status.toLowerCase()}`);
@@ -339,11 +367,13 @@ export async function resolveCorrective(id: number, d: z.output<typeof resolveSc
         "Resolution:",
         d.resolutionDetail,
         "",
+        ...(report ? [`The Corrective Maintenance report is attached (${report.fileName}).`, ""] : []),
         "If the issue persists, simply reply to this email or contact the Virtus Management Service Team and we will reopen the ticket.",
         "",
         "Regards,",
         "Virtus Management Service Team",
       ].join("\n"),
+      attachments: report ? [{ filename: report.fileName, content: report.pdf, contentType: "application/pdf" }] : undefined,
     });
   }
   return serialize(after);

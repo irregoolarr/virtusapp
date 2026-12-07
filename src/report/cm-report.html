@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laporan Corrective Maintenance</title>
+<style>
+  :root {
+    --navy: #0F2C59;
+    --blue: #1D5D9B;
+    --ink: #222222;
+    --muted: #555555;
+    --line: #C9D3E0;
+    --fill-1: #F7FAFD;
+    --fill-2: #F0F5FA;
+    --desk: #E6EAF0;
+    --accent-soft: rgba(29, 93, 155, .08);
+    --focus: rgba(29, 93, 155, .35);
+    --sheet-w: 210mm;
+    --sheet-h: 297mm;
+    --pad: 0.85in;
+    --font: Calibri, Carlito, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 10pt;
+    line-height: 1.45;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ---------- toolbar ---------- */
+  .toolbar {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 10px 16px;
+    background: var(--navy); color: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  }
+  .toolbar[hidden] { display: none; }
+  .toolbar .brand { font-weight: 700; letter-spacing: .02em; margin-right: auto; font-size: 11pt; }
+  .toolbar button, .toolbar label.btn {
+    font: inherit; font-size: 9.5pt; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff;
+    padding: 6px 12px; border-radius: 6px;
+  }
+  .toolbar button:hover, .toolbar label.btn:hover { background: rgba(255,255,255,.12); }
+  .toolbar button.primary { background: #fff; color: var(--navy); border-color: #fff; font-weight: 700; }
+  .toolbar .status { font-size: 9pt; opacity: .8; min-width: 120px; text-align: right; }
+  .toolbar input[type=file] { display: none; }
+
+  /* ---------- sheets ---------- */
+  .doc { padding: 24px 16px 64px; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+  .sheet {
+    position: relative;
+    width: var(--sheet-w); max-width: 100%;
+    min-height: var(--sheet-h);
+    background: #fff;
+    padding: var(--pad);
+    box-shadow: 0 1px 3px rgba(15,44,89,.12), 0 8px 24px rgba(15,44,89,.08);
+    display: flex; flex-direction: column;
+  }
+  .sheet > .body { flex: 1; }
+  .run-head {
+    text-align: right; font-size: 7.5pt; color: var(--muted); line-height: 1.35;
+    margin: calc(var(--pad) * -0.55) 0 14px;
+  }
+  .run-foot {
+    text-align: right; font-size: 7.5pt; color: var(--muted);
+    margin-top: 18px; margin-bottom: calc(var(--pad) * -0.55);
+  }
+  .run-foot b { color: var(--navy); font-size: 9pt; }
+
+  /* ---------- typography ---------- */
+  h1 {
+    font-size: 12pt; color: var(--navy); margin: 22px 0 10px; padding-bottom: 4px;
+    border-bottom: 1.5px solid var(--blue); text-transform: uppercase; letter-spacing: .01em;
+  }
+  .body > h1:first-child, .body > section:first-child > h1:first-child { margin-top: 0; }
+  h2 { font-size: 10.5pt; color: var(--blue); margin: 16px 0 8px; }
+  p { margin: 0 0 8px; }
+  ul { margin: 4px 0 10px; padding-left: 22px; }
+  li { margin-bottom: 3px; }
+  .muted { color: var(--muted); }
+
+  /* ---------- tables ---------- */
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 9pt; table-layout: fixed; }
+  th, td { padding: 6px 7px; vertical-align: top; text-align: left; word-wrap: break-word; }
+  thead th { background: var(--navy); color: #fff; font-weight: 700; border: 1px solid var(--navy); }
+  tbody td { border-bottom: 1px solid var(--line); }
+  tbody tr:nth-child(even) td { background: var(--fill-1); }
+  td.c, th.c { text-align: center; }
+  td.status { color: var(--blue); font-weight: 700; text-align: center; }
+  table.kv td.k { background: var(--fill-2); color: var(--navy); font-weight: 700; width: 38%; }
+  table.kv td { background: #fff !important; }
+  table.kv tr:nth-child(even) td.k { background: var(--fill-2) !important; }
+  table.kv td.v.strong { font-weight: 700; }
+
+  /* ---------- cover ---------- */
+  .cover .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    padding-bottom: 18px; border-bottom: 2px solid var(--blue); }
+  .vendor { text-align: right; }
+  .vendor .name { color: var(--navy); font-weight: 700; font-size: 10.5pt; text-transform: uppercase; }
+  .vendor .tag { font-style: italic; color: var(--muted); font-size: 8.5pt; }
+  .cover .eyebrow { margin-top: 56px; color: var(--blue); font-weight: 700; font-size: 9pt; letter-spacing: .02em; }
+  .cover .title { color: var(--navy); font-size: 21pt; font-weight: 700; line-height: 1.25; margin: 10px 0 12px; }
+  .cover .title .prod { display: block; }
+  .cover .sub { color: var(--muted); font-size: 10.5pt; margin-bottom: 30px; }
+  .cover .bottom { margin-top: auto; padding-top: 40px; }
+  .cover .bottom p { font-size: 8pt; color: var(--muted); padding-bottom: 6px; border-bottom: 1px solid var(--navy); }
+
+  /* ---------- image slots ---------- */
+  .img-slot {
+    position: relative; display: flex; align-items: center; justify-content: center; text-align: center;
+    border: 1.5px dashed var(--blue); background: var(--fill-2); color: var(--navy);
+    cursor: pointer; overflow: hidden; outline: none;
+  }
+  .img-slot:focus-visible, .img-slot.drag { box-shadow: 0 0 0 3px var(--focus); }
+  .img-slot img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+  .img-slot.has-img { border-color: transparent; background: transparent; }
+  .img-slot.has-img .ph { display: none; }
+  .img-slot .ph { font-size: 8.5pt; font-weight: 700; pointer-events: none; padding: 6px; }
+  .img-slot .ph small { display: block; font-weight: 400; }
+  .img-slot .clear {
+    position: absolute; top: 4px; right: 4px; display: none;
+    border: 0; border-radius: 4px; background: rgba(15,44,89,.85); color: #fff; font-size: 8pt;
+    padding: 2px 6px; cursor: pointer;
+  }
+  .img-slot.has-img:hover .clear { display: block; }
+  .logo-cust { width: 2in; height: 0.8in; }
+  .logo-vendor { width: 2.2in; height: 0.8in; margin-left: auto; border-style: dotted; }
+  .img-slot .ph.hint { font-weight: 400; color: var(--muted); }
+  body:not(.editing) .img-slot:not(.has-img) .ph.hint { visibility: hidden; }
+  .logo-vendor.has-img { justify-content: flex-end; }
+  .shot-slot { width: 100%; min-height: 1.1in; padding: 0; border-style: solid; border-color: var(--line); border-width: 1px 0; background: var(--fill-1); }
+  .shot-slot .ph { font-style: italic; font-weight: 400; color: var(--muted); font-size: 9.5pt; }
+  .shot-slot.has-img { padding: 6px 0; background: #fff; }
+  .shot-slot.has-img img { max-height: 5in; }
+  .sig-slot { height: 0.9in; width: 80%; margin: 0 auto; border-style: dotted; background: transparent; }
+
+  figure.shot { margin: 0 0 14px; }
+  figure.shot figcaption {
+    background: var(--fill-2); color: var(--navy); font-weight: 700; font-size: 8.5pt; text-align: center;
+    padding: 5px 8px; border-bottom: 1px solid var(--line);
+  }
+
+  /* ---------- callouts ---------- */
+  .callout { border-left: 3px solid var(--blue); background: var(--fill-1); padding: 8px 12px; margin: 6px 0 12px; font-size: 9.5pt; }
+  .callout .lbl { font-weight: 700; color: var(--navy); }
+  .box { border: 1px solid var(--line); margin: 6px 0 12px; font-size: 9pt; }
+  .box > .lbl { background: var(--fill-2); color: var(--navy); font-weight: 700; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .box > .content { padding: 8px 10px; }
+  .box > .content p { margin: 0 0 2px; }
+
+  /* ---------- TOC ---------- */
+  .toc { font-size: 9pt; margin-top: 8px; }
+  .toc a { color: inherit; text-decoration: none; display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
+  .toc a:hover .t { text-decoration: underline; }
+  .toc .l1 { font-weight: 700; color: var(--navy); margin-top: 8px; }
+  .toc .l1 .n { color: var(--blue); width: 44px; flex: none; }
+  .toc .l2 { padding-left: 44px; color: var(--ink); }
+  .toc .l2 .n { width: 26px; flex: none; color: var(--muted); }
+  .toc .dots { flex: 1; border-bottom: 1px dotted #9AA7B8; transform: translateY(-3px); min-width: 12px; }
+  .toc .pg { width: 16px; text-align: right; }
+
+  /* ---------- choice chips (☐ / ☑) ---------- */
+  .choice { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .chk { cursor: pointer; white-space: nowrap; user-select: none; border-radius: 3px; padding: 0 2px; }
+  .chk::before { content: "[ ]"; display: inline-block; width: 1.9em; font-family: Consolas, "Courier New", monospace; font-size: 8.5pt; }
+  .chk.on::before { content: "[\2713]"; color: var(--blue); font-weight: 700; }
+  .chk:hover { background: var(--accent-soft); }
+
+  /* ---------- date / time pickers ---------- */
+  .dt { position: relative; display: inline-block; white-space: nowrap; border-radius: 2px; }
+  .dt.empty { color: var(--muted); }
+  .dt.empty::before { content: attr(data-ph); }
+  body.editing .dt { cursor: pointer; padding-right: 1.3em; }
+  body.editing .dt::after {
+    content: ""; position: absolute; right: 2px; top: 50%; width: .85em; height: .85em; transform: translateY(-50%); opacity: .7;
+    background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231D5D9B' stroke-width='1.5'%3E%3Crect x='1.75' y='2.75' width='12.5' height='11.5' rx='1.5'/%3E%3Cpath d='M1.75 6.25h12.5M5 1v3.5M11 1v3.5'/%3E%3C/svg%3E");
+  }
+  body.editing .dt[data-type="time"]::after {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231D5D9B' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6.25'/%3E%3Cpath d='M8 4.5V8l2.5 1.5'/%3E%3C/svg%3E");
+  }
+  body.editing .dt:hover, body.editing .dt:focus-within { background: var(--accent-soft); }
+  body.guides .dt { box-shadow: inset 0 -1px 0 var(--blue); }
+  .dt-input {
+    position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+    border: 0; padding: 0; margin: 0; font: inherit; color-scheme: light;
+  }
+  body:not(.editing) .dt-input { display: none; }
+
+  /* ---------- sign-off ---------- */
+  table.sign { table-layout: fixed; }
+  table.sign thead th { text-align: center; }
+  table.sign td { text-align: left; background: #fff !important; }
+  table.sign td.sigcell { text-align: center; padding-top: 14px; }
+  table.sign .line { color: var(--ink); margin-top: 4px; }
+  table.sign td.meta { font-weight: 700; color: var(--navy); }
+  table.sign td.date { color: var(--blue); }
+
+  /* ---------- editing affordances ---------- */
+  [data-f]:not([data-rich]):not([data-choice]):not([data-type]), [data-c]:not([data-choice]):not([data-img]):not([data-type]) { white-space: pre-wrap; }
+  body.editing .ed { outline: none; border-radius: 2px; transition: background-color .12s; min-width: 1ch; }
+  body.editing .ed:empty::before { content: attr(data-ph); color: #9AA7B8; font-style: italic; }
+  body.editing .ed:hover { background: var(--accent-soft); }
+  body.editing .ed:focus { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--focus); }
+  body.guides .ed { box-shadow: inset 0 -1px 0 var(--blue); }
+  .bind { /* read-only mirror of a field edited elsewhere */ }
+  body.editing .bind { cursor: help; }
+
+  .row-tools { position: absolute; z-index: 40; display: none; flex-direction: column; gap: 2px; }
+  .row-tools.show { display: flex; }
+  body.editing .rep-row.active > td, body.editing figure.rep-row.active { box-shadow: inset 0 0 0 9999px rgba(29,93,155,.04); }
+  .row-tools button, .add-row {
+    font: inherit; font-size: 8pt; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--navy);
+    border-radius: 4px; line-height: 1; padding: 3px 6px;
+  }
+  .row-tools button:hover, .add-row:hover { background: var(--fill-2); border-color: var(--blue); }
+  .add-row { display: none; margin: -6px 0 14px; }
+  body.editing .add-row { display: inline-block; }
+
+  /* ---------- missing values (marked by the app before Confirm) ---------- */
+  .missing { box-shadow: 0 0 0 2px #D92D20 !important; background: rgba(217, 45, 32, .07) !important; border-radius: 2px; }
+  .missing-table { outline: 2px solid #D92D20; outline-offset: 2px; }
+  @media print { .missing { box-shadow: none !important; background: none !important; } .missing-table { outline: none; } }
+
+  /* ---------- small screens ---------- */
+  @media (max-width: 860px) {
+    :root { --pad: 20px; }
+    .doc { padding: 12px 0 48px; gap: 12px; }
+    .sheet { min-height: 0; }
+    .cover .top { flex-direction: column; }
+    .vendor { text-align: left; }
+    .logo-vendor { margin-left: 0; }
+    .cover .top { align-items: stretch; }
+    .cover .eyebrow { margin-top: 28px; }
+    .cover .title { font-size: 16pt; }
+    .table-wrap { overflow-x: auto; }
+    table { min-width: 520px; }
+    table.kv, table.sign { min-width: 0; }
+    .row-tools { flex-direction: row; }
+    .toolbar .status { display: none; }
+  }
+
+  /* ---------- print ---------- */
+  @page { size: A4; margin: 0.85in 0.85in 0.85in 0.85in; }
+  @media print {
+    body { background: #fff; font-size: 10pt; }
+    .toolbar, .add-row, .row-tools, .img-slot .clear, .run-head, .run-foot { display: none !important; }
+    .doc { padding: 0; gap: 0; display: block; }
+    .sheet { box-shadow: none; width: auto; min-height: 0; padding: 0; break-after: page; display: block; }
+    .sheet:last-child { break-after: auto; }
+    .sheet.cover { min-height: calc(var(--sheet-h) - 1.7in); display: flex; }
+    .ed:empty::before { content: none !important; }
+    .dt-input { display: none !important; }
+    .dt::after { content: none !important; }
+    .dt { padding-right: 0 !important; background: none !important; }
+    .img-slot:not(.has-img).shot-slot .ph { color: var(--muted); }
+    .logo-cust:not(.has-img), .logo-vendor:not(.has-img), .sig-slot:not(.has-img) { border-color: transparent; }
+    .logo-cust:not(.has-img) .ph, .logo-vendor:not(.has-img) .ph, .sig-slot:not(.has-img) .ph { visibility: hidden; }
+    thead { display: table-header-group; }
+    tr, figure.shot, .callout, .box { break-inside: avoid; }
+    h1, h2 { break-after: avoid; }
+    a { color: inherit; }
+    .table-wrap { overflow: visible; }
+    table { min-width: 0 !important; }
+  }
+</style>
+<style id="page-margins"></style>
+</head>
+<body class="editing">
+
+<div class="toolbar" role="toolbar" aria-label="Report tools">
+  <span class="brand">CM Report Editor</span>
+  <span class="status" id="status" aria-live="polite"></span>
+  <button type="button" data-act="guides" title="Underline every editable field">Show fields</button>
+  <button type="button" data-act="export" title="Download the report data as JSON">Save JSON</button>
+  <label class="btn" title="Load report data from a JSON file">Load JSON<input type="file" accept="application/json,.json" data-act="import"></label>
+  <button type="button" data-act="html" title="Download a filled-in, read-only HTML copy">Export HTML</button>
+  <button type="button" data-act="reset" title="Restore the blank template">Reset</button>
+  <button type="button" class="primary" data-act="print">Print / PDF</button>
+</div>
+
+<main class="doc" id="doc">
+
+  <!-- ============ COVER ============ -->
+  <section class="sheet cover" data-sheet>
+    <div class="top">
+      <div class="img-slot logo-cust" data-img="logoCustomer" tabindex="0" role="button" aria-label="Upload customer logo">
+        <span class="ph">[INSERT LOGO CUSTOMER]<small>(Max Width: 2.0 in)</small></span>
+      </div>
+      <div class="img-slot logo-vendor" data-img="logoVendor" tabindex="0" role="button" aria-label="Upload vendor or partner logo" title="Klik, seret, atau Ctrl+V untuk logo vendor / partner">
+        <span class="ph hint">+ Logo</span>
+      </div>
+    </div>
+
+    <div class="eyebrow" data-f="docType">TECHNICAL SERVICE &amp; CORRECTIVE MAINTENANCE REPORT</div>
+    <div class="title">
+      <span data-f="title">LAPORAN CORRECTIVE MAINTENANCE (CM)</span>
+      <span class="prod" data-f="product">[Nama Solusi / Produk / Sistem]</span>
+    </div>
+    <div class="sub" data-f="subtitle">Dokumentasi Penanganan Insiden, Troubleshooting, Penyesuaian Konfigurasi, &amp; Verifikasi Operasional Sistem pada Lingkungan Produksi</div>
+
+    <table class="kv">
+      <tbody>
+        <tr><td class="k">End User / Customer</td><td class="v strong" data-f="customer">[Nama Perusahaan Customer]</td></tr>
+        <tr><td class="k">Divisi / Unit Kerja</td><td class="v" data-f="division">[Divisi Teknologi Informasi / Operasional Sistem]</td></tr>
+        <tr><td class="k">Solusi / Produk</td><td class="v" data-f="product">[Nama Solusi / Produk / Sistem]</td></tr>
+        <tr><td class="k">Nomor Tiket / Referensi CM</td><td class="v strong" data-f="ticket">[CM-VTI-2026-XXXX / INC-CUST-XXXX]</td></tr>
+        <tr><td class="k">Tanggal &amp; Waktu Pelaksanaan</td><td class="v"><span data-f="execDate" data-type="date" data-format="long" data-ph="[Hari, DD Bulan YYYY]"></span>  |  <span data-f="execStart" data-type="time" data-ph="[HH:MM]"></span> – <span data-f="execEnd" data-type="time" data-ph="[HH:MM]"></span> WIB</td></tr>
+        <tr><td class="k">Pelaksana Teknis</td><td class="v" data-f="executor">PT Virtus Technology Indonesia (Technical Support / Engineer)</td></tr>
+      </tbody>
+    </table>
+
+    <div class="bottom">
+      <p>Disusun oleh <span data-f="vendor">PT Virtus Technology Indonesia</span>  •  Dokumen Teknis Resmi (Confidential)</p>
+    </div>
+  </section>
+
+  <!-- ============ CONTROL + TOC ============ -->
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 id="kontrol-dokumen">Kontrol Dokumen &amp; Riwayat Revisi</h1>
+      <div class="table-wrap">
+      <table>
+        <colgroup><col style="width:12%"><col style="width:16%"><col style="width:22%"><col style="width:20%"><col></colgroup>
+        <thead><tr><th>Versi</th><th>Tanggal</th><th>Penulis / Engineer</th><th>Jabatan</th><th>Keterangan Perubahan</th></tr></thead>
+        <tbody data-t="revisions">
+          <tr><td data-c="version"></td><td><span data-c="date" data-type="date" data-ph="[DD/MM/YYYY]"></span></td><td data-c="author"></td><td data-c="role"></td><td data-c="notes"></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <button type="button" class="add-row" data-add="revisions">+ Tambah revisi</button>
+
+      <h1 id="daftar-isi">Daftar Isi</h1>
+      <nav class="toc" id="toc" aria-label="Daftar isi"></nav>
+    </div>
+  </section>
+
+  <!-- ============ BAB 1 – 7: one page (sheet) per BAB ============ -->
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab1">BAB 1. Informasi Umum &amp; Lingkungan Sistem</h1>
+      <div data-f="introBab1" data-rich><p>Dokumen ini merupakan laporan resmi pelaksanaan kegiatan Corrective Maintenance (CM) yang dilakukan oleh tim teknis <span class="bind" data-bind="vendor" contenteditable="false"></span> untuk solusi <span class="bind" data-bind="product" contenteditable="false"></span> di lingkungan TI <span class="bind" data-bind="customer" contenteditable="false"></span>. Laporan ini mendokumentasikan hasil investigasi teknis, langkah perbaikan atau penyesuaian konfigurasi, serta hasil verifikasi layanan pasca-penanganan.</p></div>
+
+      <h2 data-toc data-f="h_1_1">1.1 Identitas Sistem &amp; Lingkungan Terdampak</h2>
+      <table class="kv">
+        <tbody>
+          <tr><td class="k">Kategori Severity / Prioritas</td>
+            <td class="v"><div class="choice" data-f="severity" data-choice>
+              <span class="chk" data-v="P1">Critical (P1)</span>
+              <span class="chk" data-v="P2">High (P2)</span>
+              <span class="chk on" data-v="P3">Medium (P3)</span>
+              <span class="chk" data-v="P4">Low (P4)</span>
+            </div></td></tr>
+          <tr><td class="k">Metode &amp; Waktu Pelaksanaan</td>
+            <td class="v"><div class="choice" data-f="method" data-choice>
+              <span class="chk on" data-v="remote">Remote Session</span>
+              <span class="chk" data-v="onsite">Onsite</span>
+            </div>
+            Tanggal: <span data-f="execDate" data-type="date" data-ph="[DD/MM/YYYY]"></span> (<span data-f="execStart" data-type="time" data-ph="[HH:MM]"></span> – <span data-f="execEnd" data-type="time" data-ph="[HH:MM]"></span> WIB)</td></tr>
+          <tr><td class="k">Komponen / Modul Terdampak</td><td class="v" data-f="components">[Sebutkan komponen aplikasi, server, agent, database, atau modul yang terdampak]</td></tr>
+          <tr><td class="k">Versi Produk / Software</td><td class="v" data-f="versions">[Nama Produk vX.X.X  |  Komponen Pendukung vX.X.X]</td></tr>
+          <tr><td class="k">Sistem Operasi &amp; Environment</td><td class="v" data-f="environment">[RHEL / Windows Server / VMware / Cloud  —  Production / DR]</td></tr>
+          <tr><td class="k">Unit Kerja / Tim Terkait</td><td class="v" data-f="team">[Divisi Teknologi Informasi / Tim Operasional Customer]</td></tr>
+        </tbody>
+      </table>
+
+      <h2 data-toc data-f="h_1_2">1.2 Daftar Server / Instance / Komponen Terdampak</h2>
+      <div class="table-wrap">
+      <table>
+        <colgroup><col style="width:8%"><col style="width:25%"><col style="width:22%"><col style="width:22%"><col></colgroup>
+        <thead><tr><th class="c">No</th><th>Hostname / Nama Instance</th><th>IP Address / Port</th><th>Peran / Modul</th><th class="c">Status Akhir</th></tr></thead>
+        <tbody data-t="servers">
+          <tr><td class="c" data-auto="no"></td><td data-c="host"></td><td data-c="ip"></td><td data-c="role"></td><td class="status" data-c="status"></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <button type="button" class="add-row" data-add="servers">+ Tambah server</button>
+
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab2">BAB 2. Ringkasan Eksekutif &amp; Detail Aktivitas</h1>
+      <h2 data-toc data-f="h_2_1">2.1 Kronologi Pelaksanaan (Activity Timeline)</h2>
+      <div class="table-wrap">
+      <table>
+        <colgroup><col style="width:24%"><col style="width:24%"><col></colgroup>
+        <thead><tr><th>Tanggal &amp; Waktu (WIB)</th><th>Pihak Terkait</th><th>Aktivitas / Kejadian</th></tr></thead>
+        <tbody data-t="timeline">
+          <tr><td><span data-c="time" data-type="datetime" data-ph="[DD/MM/YYYY HH:MM]"></span></td><td data-c="party"></td><td data-c="activity"></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <button type="button" class="add-row" data-add="timeline">+ Tambah aktivitas</button>
+
+      <h2 data-toc data-f="h_2_2">2.2 Deskripsi Masalah / Kebutuhan &amp; Dampak Operasional</h2>
+      <div class="box">
+        <div class="lbl">Ringkasan Kondisi Awal &amp; Dampak Operasional:</div>
+        <div class="content" data-f="problem" data-rich>
+          <p>• Gejala / Permintaan Awal: [Jelaskan kendala teknis, error message, atau kebutuhan penyesuaian pasca-perubahan environment].</p>
+          <p>• Layanan Terdampak: [Jelaskan modul/service spesifik yang terganggu atau memerlukan penyesuaian].</p>
+          <p>• Dampak Operasional: [Jelaskan dampak terhadap operasional bisnis/monitoring serta memastikan layanan inti lainnya tetap berjalan normal].</p>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab3">BAB 3. Analisis Akar Masalah (Root Cause Analysis)</h1>
+      <h2 data-toc data-f="h_3_1">3.1 Temuan Teknis &amp; Hasil Investigasi</h2>
+      <p data-f="findingsIntro">Berdasarkan hasil analisis log sistem, pemeriksaan konfigurasi, dan validasi konektivitas di lapangan, ditemukan beberapa hal berikut:</p>
+      <ul data-f="findings" data-rich>
+        <li>Analisis Log &amp; Status Service: [Jelaskan hasil pemeriksaan error log, status daemon/service, atau parameter koneksi].</li>
+        <li>Validasi Konfigurasi &amp; Prasyarat: [Jelaskan ketidaksesuaian konfigurasi, perubahan versi/platform, hak akses, atau resource sistem].</li>
+        <li>Ruang Lingkup Isolasi: [Jelaskan batasan penanganan agar tidak memengaruhi komponen atau sistem produksi lain yang berjalan normal].</li>
+      </ul>
+
+      <h2 data-toc data-f="h_3_2">3.2 Kesimpulan Root Cause</h2>
+      <div class="callout"><span class="lbl">Kesimpulan Root Cause:</span> <span data-f="rootCause">[Tuliskan ringkasan akar penyebab teknis secara lugas dan jelas di sini].</span></div>
+
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab4">BAB 4. Langkah Penanganan &amp; Perbaikan (Corrective Action)</h1>
+      <h2 data-toc data-f="h_4_1">4.1 Tahapan Eksekusi Perbaikan / Konfigurasi</h2>
+      <div class="table-wrap">
+      <table>
+        <colgroup><col style="width:8%"><col style="width:24%"><col><col style="width:14%"></colgroup>
+        <thead><tr><th class="c">No</th><th>Komponen / Target</th><th>Detail Tindakan Pelaksanaan (Corrective Action)</th><th class="c">Status</th></tr></thead>
+        <tbody data-t="actions">
+          <tr><td class="c" data-auto="no"></td><td data-c="target"></td><td data-c="detail"></td><td class="status" data-c="status"></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <button type="button" class="add-row" data-add="actions">+ Tambah langkah</button>
+
+      <h2 data-toc data-f="h_4_2">4.2 Verifikasi &amp; Pengujian Pasca-Perbaikan (Post-Check)</h2>
+      <div class="table-wrap">
+      <table>
+        <colgroup><col style="width:8%"><col style="width:26%"><col><col style="width:20%"></colgroup>
+        <thead><tr><th class="c">No</th><th>Parameter Pengujian</th><th>Hasil yang Diharapkan (Expected Result)</th><th class="c">Hasil Aktual</th></tr></thead>
+        <tbody data-t="postcheck">
+          <tr><td class="c" data-auto="no"></td><td data-c="param"></td><td data-c="expected"></td>
+            <td class="c"><div class="choice" data-c="result" data-choice style="justify-content:center">
+              <span class="chk" data-v="OK">OK</span><span class="chk" data-v="N/A">N/A</span>
+            </div></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <button type="button" class="add-row" data-add="postcheck">+ Tambah pengujian</button>
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab5">BAB 5. Dokumentasi / Screenshot Pendukung</h1>
+      <p data-f="shotsIntro">Berikut adalah bukti tangkapan layar (screenshot) kondisi sebelum, proses penanganan, dan hasil verifikasi akhir:</p>
+      <div data-t="shots">
+        <figure class="shot">
+          <div class="img-slot shot-slot" data-c="image" data-img tabindex="0" role="button" aria-label="Upload screenshot">
+            <span class="ph">[Tempelkan Screenshot di Sini — klik, seret, atau Ctrl+V]</span>
+          </div>
+          <figcaption data-c="caption"></figcaption>
+        </figure>
+      </div>
+      <button type="button" class="add-row" data-add="shots">+ Tambah screenshot</button>
+
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab6">BAB 6. Rekomendasi Pencegahan &amp; Tindak Lanjut</h1>
+      <div data-f="recsIntro" data-rich><p>Untuk menjaga kestabilan sistem dan mencegah berulangnya kendala serupa di masa mendatang, <span class="bind" data-bind="vendor" contenteditable="false"></span> merekomendasikan:</p></div>
+      <ul data-f="recommendations" data-rich>
+        <li>Standarisasi Konfigurasi &amp; Prasyarat: [Rekomendasi terkait standarisasi parameter sistem, hak akses, atau prosedur perubahan].</li>
+        <li>Pemantauan Berkala &amp; Kapasitas Resource: [Rekomendasi pengecekan kapasitas CPU, Memory, Disk, dan rotasi log secara berkala].</li>
+        <li>Koordinasi Perubahan Sistem (Change Management): [Menginformasikan rencana perubahan infrastruktur/aplikasi kepada tim support sebelum eksekusi].</li>
+        <li>Tindak Lanjut Berikutnya (Jika Ada): [Isi rencana pekerjaan lanjutan / batch berikutnya jika bersifat bertahap].</li>
+      </ul>
+
+    </div>
+  </section>
+
+  <section class="sheet" data-sheet>
+    <div class="body">
+      <h1 data-toc data-f="h_bab7">BAB 7. Lembar Pengesahan &amp; Penutupan Pekerjaan (Sign-Off)</h1>
+      <div data-f="signoffIntro" data-rich><p>Dengan ditandatanganinya dokumen ini, para pihak menyatakan bahwa pekerjaan Corrective Maintenance pada sistem <span class="bind" data-bind="product" contenteditable="false"></span> telah selesai dilaksanakan dengan baik dan hasil pengujian telah sesuai dengan kebutuhan operasional.</p></div>
+
+      <table class="sign">
+        <thead><tr>
+          <th>Disusun &amp; Dilaksanakan Oleh,<br><span class="bind" data-bind="vendor"></span></th>
+          <th>Diperiksa &amp; Disetujui Oleh,<br><span data-f="approverOrg">[Nama Customer / Partner]</span></th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <td class="sigcell">
+              <div class="img-slot sig-slot" data-img="signatureVendor" tabindex="0" role="button" aria-label="Upload vendor signature"><span class="ph" style="font-weight:400">Tanda tangan / stempel (opsional)</span></div>
+              <div class="line">( _______________________________________ )</div>
+            </td>
+            <td class="sigcell">
+              <div class="img-slot sig-slot" data-img="signatureCustomer" tabindex="0" role="button" aria-label="Upload customer signature"><span class="ph" style="font-weight:400">Tanda tangan / stempel (opsional)</span></div>
+              <div class="line">( _______________________________________ )</div>
+            </td>
+          </tr>
+          <tr>
+            <td class="meta">Nama: <span data-f="vendorSignName">[Nama Engineer / Technical Lead VTI]</span><br>Jabatan: <span data-f="vendorSignRole">[System Engineer / Technical Consultant]</span></td>
+            <td class="meta">Nama: <span data-f="custSignName">[Nama PIC Customer / Partner]</span><br>Jabatan: <span data-f="custSignRole">[Jabatan PIC]</span></td>
+          </tr>
+          <tr>
+            <td class="date">Tanggal: <span data-f="vendorSignDate" data-type="date" data-ph="[DD/MM/YYYY]"></span></td>
+            <td class="date">Tanggal: <span data-f="custSignDate" data-type="date" data-ph="[DD/MM/YYYY]"></span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<input type="file" id="img-picker" accept="image/*" hidden>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ======================================================================
+   * Default rows for repeatable blocks (the rest of the template defaults
+   * live in the HTML above and are captured at startup).
+   * ==================================================================== */
+  const DEFAULT_TABLES = {
+    revisions: [
+      { version: '0.1', date: '', author: '[Nama Engineer VTI]', role: 'System Engineer', notes: 'Draft awal laporan Corrective Maintenance' },
+      { version: '1.0', date: '', author: '[Nama Engineer VTI]', role: 'System Engineer', notes: 'Dokumen final laporan Corrective Maintenance' }
+    ],
+    servers: [
+      { host: '[Hostname_01 / Instance_01]', ip: '[10.xxx.xxx.xxx : XXXX]', role: '[Primary Server / Agent]', status: 'Normal / Active' },
+      { host: '[Hostname_02 / Instance_02]', ip: '[10.xxx.xxx.xxx : XXXX]', role: '[Secondary / Target DB]', status: 'Normal / Active' },
+      { host: '[Hostname_03 / Instance_03]', ip: '[10.xxx.xxx.xxx : XXXX]', role: '[Additional Node / Service]', status: 'Normal / Active' }
+    ],
+    timeline: [
+      { time: '', party: '[Tim IT Customer]', activity: 'Laporan insiden / permintaan penyesuaian teknis diterima oleh tim support PT Virtus Technology Indonesia.' },
+      { time: '', party: 'PT Virtus Tech.', activity: 'Engineer VTI melakukan koordinasi awal, akses remote/onsite, dan pengecekan log serta status service sistem.' },
+      { time: '', party: 'PT Virtus Tech.', activity: 'Eksekusi tindakan perbaikan / re-konfigurasi pada komponen terdampak sesuai prosedur teknis standar.' },
+      { time: '', party: 'VTI & Customer', activity: 'Pengujian fungsionalitas, verifikasi kestabilan layanan, dan konfirmasi penyelesaian pekerjaan.' }
+    ],
+    actions: [
+      { target: '[Backup / Persiapan]', detail: '[Melakukan backup konfigurasi eksisting sebelum perubahan dilakukan].', status: 'Done' },
+      { target: '[Validasi Prasyarat]', detail: '[Memastikan port jaringan, credential, dan prasyarat teknis telah terpenuhi].', status: 'Done' },
+      { target: '[Eksekusi Utama]', detail: '[Melakukan perbaikan, restart service, atau re-konfigurasi modul terdampak].', status: 'Done' },
+      { target: '[Validasi Data / Layanan]', detail: '[Memastikan layanan kembali beroperasi normal dan data/metrik ter-update].', status: 'Done' }
+    ],
+    postcheck: [
+      { param: 'Status Service & Konektivitas', expected: 'Seluruh service/agent berjalan normal (Active / Connected)', result: 'OK' },
+      { param: 'Fungsionalitas Utama Sistem', expected: 'Proses pengumpulan data / transaksi berjalan tanpa error', result: 'OK' },
+      { param: 'Pengecekan Log Error', expected: 'Tidak ditemukan error kritikal baru pada log sistem', result: 'OK' },
+      { param: 'No-Regression Sistem Eksisting', expected: 'Komponen / sistem lain yang terhubung tetap beroperasi normal', result: 'OK' },
+      { param: 'Alerting & Notifikasi', expected: 'Fungsi pemantauan dan notifikasi berjalan sesuai konfigurasi', result: 'OK' }
+    ],
+    shots: [
+      { image: '', caption: 'Gambar 5.1 — Kondisi Awal / Error Log Sebelum Penanganan' },
+      { image: '', caption: 'Gambar 5.2 — Proses Eksekusi Perbaikan / Konfigurasi Sistem' },
+      { image: '', caption: 'Gambar 5.3 — Hasil Verifikasi Akhir (Status Normal / Active)' }
+    ]
+  };
+
+  const HEADER_LINE = 'CORRECTIVE MAINTENANCE REPORT  |  IT INFRASTRUCTURE & SYSTEM SOLUTION';
+  const params = new URLSearchParams(location.search);
+  const STORAGE_KEY = params.get('storageKey') || 'cm-report:v1';
+  const USE_STORAGE = params.get('storage') !== 'off';
+  const MAX_IMG_PX = 1800;
+  // Printable height of an A4 page with 0.85in margins, in CSS px (screen sheets use the same content width).
+  const PAGE_CONTENT_PX = (297 / 25.4) * 96 - 2 * 0.85 * 96;
+
+  const doc = document.getElementById('doc');
+  const statusEl = document.getElementById('status');
+  const picker = document.getElementById('img-picker');
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  let editable = params.get('mode') !== 'view';
+  const listeners = new Set();
+
+  /* ---------- row templates ---------- */
+  const rowTemplates = {};
+  $$('[data-t]').forEach(c => {
+    const tpl = c.firstElementChild;
+    rowTemplates[c.dataset.t] = tpl.cloneNode(true);
+    tpl.remove();
+  });
+
+  /* ---------- field helpers ---------- */
+  const isRich = el => el.hasAttribute('data-rich');
+  const isChoice = el => el.hasAttribute('data-choice');
+
+  const isDate = el => el.hasAttribute('data-type');
+  const DT_PATTERNS = {
+    date: /^\d{4}-\d{2}-\d{2}$/,
+    time: /^\d{2}:\d{2}$/,
+    datetime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
+  };
+  const DT_INPUT_TYPE = { date: 'date', time: 'time', datetime: 'datetime-local' };
+  function formatDate(type, v, format) {
+    if (!v) return '';
+    if (type === 'time') return v;
+    const [y, m, d] = v.slice(0, 10).split('-').map(Number);
+    const time = type === 'datetime' ? ' ' + v.slice(11, 16) : '';
+    if (format === 'long') {
+      const dt = new Date(y, m - 1, d);
+      const wd = dt.toLocaleDateString('id-ID', { weekday: 'long' });
+      const mon = dt.toLocaleDateString('id-ID', { month: 'long' });
+      return `${wd}, ${String(d).padStart(2, '0')} ${mon} ${y}${time}`;
+    }
+    return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}${time}`;
+  }
+  function setDate(el, value) {
+    const type = el.dataset.type;
+    const v = DT_PATTERNS[type]?.test(value || '') ? value : '';
+    el.dataset.value = v;
+    el.classList.add('dt');
+    el.classList.toggle('empty', !v);
+    let input = el.querySelector(':scope > .dt-input');
+    if (!input) {
+      input = document.createElement('input');
+      input.type = DT_INPUT_TYPE[type];
+      input.className = 'dt-input';
+      input.tabIndex = 0;
+      input.setAttribute('aria-label', el.dataset.ph || 'Pilih tanggal');
+    }
+    input.value = v;
+    el.textContent = formatDate(type, v, el.dataset.format);
+    el.append(input);
+  }
+
+  function readField(el) {
+    if (isDate(el)) return el.dataset.value || '';
+    if (isChoice(el)) {
+      const on = el.querySelector('.chk.on');
+      return on ? on.dataset.v : '';
+    }
+    if (el.hasAttribute('data-img')) return el.dataset.src || '';
+    if (isRich(el)) {
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll('.bind').forEach(b => { b.textContent = ''; b.removeAttribute('title'); });
+      return clone.innerHTML.trim();
+    }
+    return el.textContent.replace(/\u00a0/g, ' ');
+  }
+
+  function writeField(el, value) {
+    value = value == null ? '' : value;
+    if (isDate(el)) {
+      setDate(el, value);
+    } else if (isChoice(el)) {
+      el.querySelectorAll('.chk').forEach(c => c.classList.toggle('on', c.dataset.v === value));
+    } else if (el.hasAttribute('data-img')) {
+      setImage(el, value);
+    } else if (isRich(el)) {
+      el.innerHTML = sanitize(value);
+    } else {
+      el.textContent = value;
+    }
+  }
+
+  // Keep stored rich text to a small, safe subset.
+  const ALLOWED = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'LI', 'UL', 'OL', 'SPAN', 'DIV']);
+  function sanitize(html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = String(html);
+    const walk = node => {
+      Array.from(node.childNodes).forEach(n => {
+        if (n.nodeType === 1) {
+          if (!ALLOWED.has(n.tagName)) {
+            if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT'].includes(n.tagName)) { n.remove(); return; }
+            n.replaceWith(...n.childNodes); walk(node); return;
+          }
+          const bind = n.tagName === 'SPAN' && n.classList.contains('bind') ? n.dataset.bind : null;
+          Array.from(n.attributes).forEach(a => n.removeAttribute(a.name));
+          if (bind) { n.className = 'bind'; n.dataset.bind = bind; n.setAttribute('contenteditable', 'false'); }
+          walk(n);
+        } else if (n.nodeType !== 3) n.remove();
+      });
+    };
+    walk(tpl.content);
+    return tpl.innerHTML;
+  }
+
+  /* ---------- binds (read-only mirrors) ---------- */
+  function fieldValue(key) {
+    const el = document.querySelector(`[data-f="${key}"]`);
+    return el ? readField(el) : '';
+  }
+  function refreshBinds() {
+    $$('.bind[data-bind]').forEach(b => { b.textContent = fieldValue(b.dataset.bind); b.title = 'Ubah di halaman sampul'; });
+    const vendor = fieldValue('vendor'), customer = fieldValue('customer');
+    $$('.run-head').forEach(h => { h.innerHTML = ''; h.append(HEADER_LINE, document.createElement('br'), `${customer}  •  ${vendor}`); });
+    updatePrintMargins(customer, vendor);
+  }
+
+  /* ---------- running header / footer ---------- */
+  function addRunningChrome() {
+    const sheets = $$('[data-sheet]');
+    sheets.forEach((s, i) => {
+      if (i === 0) return; // cover has none, like the Word original
+      if (!s.querySelector(':scope > .run-head')) {
+        const h = document.createElement('div'); h.className = 'run-head'; s.prepend(h);
+        const f = document.createElement('div'); f.className = 'run-foot'; s.append(f);
+      }
+    });
+    refreshFooters();
+  }
+  function contentHeight(body) {
+    const top = body.getBoundingClientRect().top;
+    let bottom = top;
+    Array.from(body.children).forEach(c => { bottom = Math.max(bottom, c.getBoundingClientRect().bottom); });
+    return bottom - top;
+  }
+  // Estimate where each sheet lands once printed (a long sheet spills onto several A4 pages).
+  function pageMap() {
+    let start = 1;
+    return $$('[data-sheet]').map((s, i) => {
+      const body = s.querySelector(':scope > .body');
+      const n = i === 0 || !body ? 1 : Math.max(1, Math.ceil((contentHeight(body) - 4) / PAGE_CONTENT_PX));
+      const r = { sheet: s, body, start, n };
+      start += n;
+      return r;
+    });
+  }
+  function pageOf(el, map) {
+    const m = map.find(x => x.sheet.contains(el));
+    if (!m) return '';
+    if (!m.body) return m.start;
+    const off = el.getBoundingClientRect().top - m.body.getBoundingClientRect().top;
+    return m.start + Math.min(m.n - 1, Math.max(0, Math.floor(off / PAGE_CONTENT_PX)));
+  }
+  function refreshFooters() {
+    const map = pageMap();
+    const total = map.length ? map[map.length - 1].start + map[map.length - 1].n - 1 : 0;
+    const vendor = fieldValue('vendor'), customer = fieldValue('customer');
+    map.forEach(({ sheet, start, n }) => {
+      const f = sheet.querySelector(':scope > .run-foot');
+      if (!f) return;
+      f.innerHTML = '';
+      const b1 = document.createElement('b'); b1.textContent = n > 1 ? `${start}–${start + n - 1}` : start;
+      const b2 = document.createElement('b'); b2.textContent = total;
+      f.append(`CONFIDENTIAL — ${customer} & ${vendor}   |   Halaman `, b1, ' dari ', b2);
+    });
+  }
+  const cssStr = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ') + '"';
+  function updatePrintMargins(customer, vendor) {
+    document.getElementById('page-margins').textContent = `
+      @page {
+        @top-right { content: ${cssStr(HEADER_LINE)} "\\A" ${cssStr(customer + '  •  ' + vendor)};
+          white-space: pre; font: 7.5pt ${getComputedStyle(document.body).fontFamily}; color: #555; text-align: right; vertical-align: bottom; padding-bottom: 10pt; }
+        @bottom-right { content: ${cssStr('CONFIDENTIAL — ' + customer + ' & ' + vendor + '   |   Halaman ')} counter(page) " dari " counter(pages);
+          font: 7.5pt ${getComputedStyle(document.body).fontFamily}; color: #555; text-align: right; vertical-align: top; padding-top: 10pt; }
+      }
+      @page :first { @top-right { content: none; } @bottom-right { content: none; } }`;
+  }
+
+  /* ---------- table of contents ---------- */
+  function buildToc() {
+    const toc = document.getElementById('toc');
+    const map = pageMap();
+    toc.innerHTML = '';
+    let n = 0;
+    $$('[data-toc]').forEach(h => {
+      const id = h.id || (h.id = 'sec-' + (h.dataset.f || ++n));
+      const text = h.textContent.trim().replace(/\s+/g, ' ');
+      const page = pageOf(h, map);
+      const a = document.createElement('a');
+      a.href = '#' + id;
+      const lvl = h.tagName === 'H1' ? 1 : 2;
+      a.className = 'l' + lvl;
+      let num = '', title = text;
+      const m = lvl === 1 ? text.match(/^(BAB\s+\d+\.?)\s*(.*)$/i) : text.match(/^(\d+(?:\.\d+)*)\s+(.*)$/);
+      if (m) { num = m[1]; title = m[2]; }
+      const sn = document.createElement('span'); sn.className = 'n'; sn.textContent = lvl === 1 ? num.toUpperCase() : num;
+      const st = document.createElement('span'); st.className = 't'; st.textContent = lvl === 1 ? title.toUpperCase() : title;
+      const sd = document.createElement('span'); sd.className = 'dots';
+      const sp = document.createElement('span'); sp.className = 'pg'; sp.textContent = page;
+      a.append(sn, st, sd, sp);
+      toc.append(a);
+    });
+  }
+
+  /* ---------- repeatable rows ---------- */
+  // One floating set of row buttons, positioned next to the hovered / focused row.
+  const tools = document.createElement('div');
+  tools.className = 'row-tools';
+  tools.innerHTML = '<button type="button" data-row="up" title="Naikkan baris" aria-label="Move row up">↑</button>' +
+    '<button type="button" data-row="dup" title="Duplikat baris" aria-label="Duplicate row">⧉</button>' +
+    '<button type="button" data-row="del" title="Hapus baris" aria-label="Delete row">✕</button>';
+  document.body.append(tools);
+  let currentRow = null;
+  function showTools(row) {
+    if (!editable || !row || !row.isConnected) { hideTools(); return; }
+    if (currentRow && currentRow !== row) currentRow.classList.remove('active');
+    currentRow = row; row.classList.add('active');
+    tools.classList.add('show');
+    const r = row.getBoundingClientRect();
+    const w = tools.offsetWidth;
+    const left = Math.min(r.right + 6, document.documentElement.clientWidth - w - 4);
+    tools.style.top = (r.top + window.scrollY + 2) + 'px';
+    tools.style.left = (left + window.scrollX) + 'px';
+  }
+  function hideTools() {
+    currentRow?.classList.remove('active');
+    currentRow = null; tools.classList.remove('show');
+  }
+
+  function addRow(name, data = {}, after = null) {
+    const container = document.querySelector(`[data-t="${name}"]`);
+    const row = rowTemplates[name].cloneNode(true);
+    row.classList.add('rep-row');
+    row.querySelectorAll('[data-c]').forEach(c => writeField(c, data[c.dataset.c]));
+    if (after) after.after(row); else container.append(row);
+    renumber(container);
+    return row;
+  }
+  function renumber(container) {
+    Array.from(container.children).forEach((r, i) => {
+      r.querySelectorAll('[data-auto="no"]').forEach(c => { c.textContent = i + 1; });
+    });
+  }
+  function readRows(name) {
+    const container = document.querySelector(`[data-t="${name}"]`);
+    return Array.from(container.children).map(r => {
+      const o = {};
+      r.querySelectorAll('[data-c]').forEach(c => { o[c.dataset.c] = readField(c); });
+      return o;
+    });
+  }
+
+  /* ---------- images ---------- */
+  function setImage(slot, src) {
+    slot.dataset.src = src || '';
+    slot.querySelector('img')?.remove();
+    slot.querySelector('.clear')?.remove();
+    slot.classList.toggle('has-img', !!src);
+    if (src) {
+      const img = document.createElement('img');
+      img.onload = () => { refreshFooters(); buildToc(); };
+      img.src = src; img.alt = slot.getAttribute('aria-label') || '';
+      const clr = document.createElement('button');
+      clr.type = 'button'; clr.className = 'clear'; clr.textContent = 'Hapus'; clr.dataset.clear = '';
+      slot.append(img, clr);
+    }
+  }
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Gambar tidak bisa dibaca'));
+        img.onload = () => {
+          // Always re-encode through a canvas, so every picture is a plain PNG or JPEG (what the PDF can embed).
+          const scale = Math.min(1, MAX_IMG_PX / Math.max(img.width, img.height));
+          const cv = document.createElement('canvas');
+          cv.width = Math.max(1, Math.round(img.width * scale)); cv.height = Math.max(1, Math.round(img.height * scale));
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          const png = file.type !== 'image/jpeg' ? cv.toDataURL('image/png') : '';
+          if (png && png.length < 1.5e6) return resolve(png);
+          // JPEG has no transparency: put the picture on white first.
+          const flat = document.createElement('canvas');
+          flat.width = cv.width; flat.height = cv.height;
+          const ctx = flat.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(cv, 0, 0);
+          resolve(flat.toDataURL('image/jpeg', 0.88));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  async function loadImageInto(slot, file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    try { setImage(slot, await fileToDataUrl(file)); changed(); }
+    catch (e) { flash('Gagal memuat gambar'); }
+  }
+  let pickTarget = null;
+  picker.addEventListener('change', () => {
+    if (pickTarget && picker.files[0]) loadImageInto(pickTarget, picker.files[0]);
+    picker.value = ''; pickTarget = null;
+  });
+
+  /* ---------- data model ---------- */
+  function getData() {
+    const fields = {}, images = {}, tables = {};
+    $$('[data-f]').forEach(el => { if (!(el.dataset.f in fields)) fields[el.dataset.f] = readField(el); });
+    $$('[data-img]:not([data-c])').forEach(el => { images[el.dataset.img] = el.dataset.src || ''; });
+    Object.keys(rowTemplates).forEach(n => { tables[n] = readRows(n); });
+    return { version: 1, updatedAt: new Date().toISOString(), fields, images, tables };
+  }
+
+  function setData(data) {
+    data = data || {};
+    const f = data.fields || {};
+    $$('[data-f]').forEach(el => { if (el.dataset.f in f) writeField(el, f[el.dataset.f]); });
+    const im = data.images || {};
+    $$('[data-img]:not([data-c])').forEach(el => setImage(el, im[el.dataset.img] || ''));
+    const t = data.tables || {};
+    Object.keys(rowTemplates).forEach(n => {
+      if (!Array.isArray(t[n])) return;
+      document.querySelector(`[data-t="${n}"]`).innerHTML = '';
+      t[n].forEach(r => addRow(n, r));
+    });
+    applyEditable();
+    refreshAll();
+  }
+
+  /* Template defaults = HTML as authored + default rows. */
+  $$('[data-type]').forEach(el => setDate(el, el.dataset.value || ''));
+  const TEMPLATE = (() => {
+    Object.entries(DEFAULT_TABLES).forEach(([n, rows]) => rows.forEach(r => addRow(n, r)));
+    return getData();
+  })();
+
+  function refreshAll() { refreshBinds(); refreshFooters(); buildToc(); }
+
+  /* ---------- editable mode ---------- */
+  function applyEditable() {
+    document.body.classList.toggle('editing', editable);
+    $$('[data-f], [data-c]').forEach(el => {
+      if (isChoice(el) || el.hasAttribute('data-img')) return;
+      if (isDate(el)) { el.querySelector('.dt-input')?.toggleAttribute('disabled', !editable); return; }
+      if (editable) el.setAttribute('contenteditable', isRich(el) ? 'true' : 'plaintext-only');
+      else el.removeAttribute('contenteditable');
+      el.classList.add('ed');
+      if (!el.dataset.ph) el.dataset.ph = 'Ketik di sini…';
+    });
+    if (!editable) hideTools();
+    $$('.img-slot').forEach(s => s.setAttribute('tabindex', editable ? '0' : '-1'));
+    const toolbar = params.get('toolbar');
+    document.querySelector('.toolbar').hidden = toolbar === 'off' || (!editable && toolbar !== 'on');
+  }
+
+  /* ---------- persistence ---------- */
+  let saveTimer = null, layoutTimer = null;
+  function changed() {
+    clearTimeout(saveTimer);
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => { refreshFooters(); buildToc(); if (currentRow) showTools(currentRow); }, 250);
+    statusEl.textContent = 'Menyimpan…';
+    saveTimer = setTimeout(() => {
+      const data = getData();
+      if (USE_STORAGE) {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); statusEl.textContent = 'Tersimpan otomatis'; }
+        catch (e) { statusEl.textContent = 'Penyimpanan penuh — gunakan Save JSON'; }
+      } else statusEl.textContent = '';
+      listeners.forEach(cb => { try { cb(data); } catch (e) { console.error(e); } });
+      if (window.parent !== window) window.parent.postMessage({ type: 'cm:change', data }, '*');
+    }, 400);
+  }
+  function flash(msg) { statusEl.textContent = msg; }
+
+  function download(name, content, type) {
+    const blob = new Blob([content], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function safeName() {
+    return (fieldValue('ticket') || 'cm-report').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'cm-report';
+  }
+
+  function exportHTML() {
+    const clone = document.documentElement.cloneNode(true);
+    clone.querySelectorAll('script, .toolbar, .add-row, .row-tools, .img-slot .clear, #img-picker').forEach(n => n.remove());
+    clone.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
+    clone.querySelectorAll('.active').forEach(n => n.classList.remove('active'));
+    clone.querySelectorAll('.dt-input').forEach(n => n.remove());
+    clone.querySelectorAll('[tabindex]').forEach(n => n.removeAttribute('tabindex'));
+    clone.querySelector('body').classList.remove('editing', 'guides');
+    return '<!doctype html>\n' + clone.outerHTML;
+  }
+
+  /* ---------- events ---------- */
+  // Date / time pickers: open the calendar on click, write the value back on change.
+  doc.addEventListener('click', e => {
+    const input = e.target.closest('.dt-input');
+    if (input && editable && typeof input.showPicker === 'function') { try { input.showPicker(); } catch (_) { /* browser opens it natively */ } }
+  });
+  doc.addEventListener('change', e => {
+    const input = e.target.closest('.dt-input');
+    if (!input) return;
+    const el = input.parentElement;
+    const v = input.value;
+    if (el.dataset.f) $$(`[data-f="${el.dataset.f}"]`).forEach(o => writeField(o, v));
+    else writeField(el, v);
+    changed();
+  });
+
+  // A value marked as missing loses its mark once it is edited.
+  function unmark(el) {
+    if (!el || !el.closest) return;
+    const marked = el.closest('.missing');
+    if (marked) marked.classList.remove('missing');
+    const table = el.closest('.missing-table');
+    if (table) table.classList.remove('missing-table');
+  }
+  doc.addEventListener('input', e => unmark(e.target), true);
+  doc.addEventListener('change', e => unmark(e.target.closest('.dt') || e.target), true);
+  doc.addEventListener('click', e => { const t = e.target.closest('.chk, .img-slot'); if (t) unmark(t); }, true);
+
+  doc.addEventListener('input', e => {
+    if (e.target.closest('.dt-input')) return;
+    const el = e.target.closest('[data-f]');
+    if (el && !isRich(el)) {
+      const v = readField(el);
+      $$(`[data-f="${el.dataset.f}"]`).forEach(o => { if (o !== el) o.textContent = v; });
+      refreshBinds(); refreshFooters();
+    }
+    changed();
+  });
+
+  // Plain-text paste (keeps the document's look consistent); images paste into image slots.
+  doc.addEventListener('paste', e => {
+    const slot = e.target.closest?.('.img-slot');
+    const file = Array.from(e.clipboardData?.files || []).find(f => f.type.startsWith('image/'));
+    if (slot && editable) { e.preventDefault(); if (file) loadImageInto(slot, file); return; }
+    if (!e.target.closest?.('[contenteditable="true"]')) return; // plaintext-only fields paste as text natively
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    document.execCommand('insertText', false, text);
+  });
+
+  // Enter in single-line fields: move on instead of inserting a line break inside table cells' headings.
+  doc.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches?.('h1[data-f], h2[data-f]')) { e.preventDefault(); e.target.blur(); }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('img-slot') && editable) {
+      e.preventDefault(); pickTarget = e.target; picker.click();
+    }
+  });
+
+  function onClick(e) {
+    if (!editable) return;
+    const chk = e.target.closest('.chk');
+    if (chk) {
+      const group = chk.closest('[data-choice]');
+      const wasOn = chk.classList.contains('on');
+      group.querySelectorAll('.chk').forEach(c => c.classList.remove('on'));
+      if (!wasOn) chk.classList.add('on');
+      changed(); return;
+    }
+    if (e.target.closest('[data-clear]')) {
+      e.stopPropagation(); setImage(e.target.closest('.img-slot'), ''); changed(); return;
+    }
+    const slot = e.target.closest('.img-slot');
+    if (slot) { pickTarget = slot; picker.click(); return; }
+    const rowBtn = e.target.closest('[data-row]');
+    if (rowBtn && currentRow) {
+      const row = currentRow, container = row.parentElement;
+      const name = container.dataset.t;
+      if (rowBtn.dataset.row === 'del') {
+        if (container.children.length === 1 && !confirm('Hapus baris terakhir?')) return;
+        row.remove();
+      } else if (rowBtn.dataset.row === 'up') {
+        if (row.previousElementSibling) row.previousElementSibling.before(row);
+      } else if (rowBtn.dataset.row === 'dup') {
+        const data = {}; row.querySelectorAll('[data-c]').forEach(c => { data[c.dataset.c] = readField(c); });
+        addRow(name, data, row); applyEditable();
+      }
+      renumber(container); changed();
+      if (row.isConnected) showTools(row); else hideTools();
+      return;
+    }
+    const add = e.target.closest('[data-add]');
+    if (add) {
+      const name = add.dataset.add;
+      const extra = name === 'shots' ? { caption: `Gambar 5.${document.querySelector('[data-t="shots"]').children.length + 1} — [Keterangan gambar]` } : {};
+      const row = addRow(name, extra);
+      applyEditable();
+      row.querySelector('[contenteditable]')?.focus();
+      changed();
+    }
+  }
+  doc.addEventListener('click', onClick);
+  tools.addEventListener('click', onClick);
+  doc.addEventListener('mouseover', e => { const r = e.target.closest('.rep-row'); if (r && r !== currentRow) showTools(r); });
+  doc.addEventListener('focusin', e => { const r = e.target.closest('.rep-row'); if (r) showTools(r); });
+  window.addEventListener('resize', () => currentRow && showTools(currentRow));
+
+  // Drag & drop images.
+  doc.addEventListener('dragover', e => { const s = e.target.closest('.img-slot'); if (s && editable) { e.preventDefault(); s.classList.add('drag'); } });
+  doc.addEventListener('dragleave', e => { e.target.closest('.img-slot')?.classList.remove('drag'); });
+  doc.addEventListener('drop', e => {
+    const s = e.target.closest('.img-slot');
+    if (!s || !editable) return;
+    e.preventDefault(); s.classList.remove('drag');
+    loadImageInto(s, e.dataTransfer.files[0]);
+  });
+
+  // Toolbar
+  document.querySelector('.toolbar').addEventListener('click', e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'print') window.print();
+    else if (act === 'export') download(safeName() + '.json', JSON.stringify(getData(), null, 2), 'application/json');
+    else if (act === 'html') download(safeName() + '.html', exportHTML(), 'text/html');
+    else if (act === 'guides') { const on = document.body.classList.toggle('guides'); e.target.textContent = on ? 'Hide fields' : 'Show fields'; }
+    else if (act === 'reset') {
+      if (!confirm('Kembalikan ke template kosong? Perubahan yang belum di-export akan hilang.')) return;
+      setData(TEMPLATE); changed();
+    }
+  });
+  document.querySelector('[data-act="import"]').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    try { setData(JSON.parse(await file.text())); changed(); flash('Data dimuat'); }
+    catch (err) { flash('File JSON tidak valid'); }
+  });
+
+  /* ---------- embedding API ---------- */
+  // In-page:      window.CMReport.getData() / setData(obj) / reset() / onChange(cb) / setEditable(bool) / exportHTML()
+  // From iframe:  postMessage({type:'cm:setData', data}) | {type:'cm:getData'} -> {type:'cm:data', data}
+  //               | {type:'cm:setEditable', value} | {type:'cm:print'} | {type:'cm:guides', value}
+  //               | {type:'cm:highlight', targets} | {type:'cm:focus', target}; the page posts {type:'cm:change', data} on edits.
+  window.CMReport = {
+    getData,
+    setData: d => { setData(d); changed(); },
+    reset: () => { setData(TEMPLATE); changed(); },
+    template: () => JSON.parse(JSON.stringify(TEMPLATE)),
+    onChange: cb => { listeners.add(cb); return () => listeners.delete(cb); },
+    setEditable: v => { editable = !!v; applyEditable(); },
+    exportHTML,
+    print: () => window.print()
+  };
+  /* ---------- marking missing values ---------- */
+  // target: { kind: 'field', key } | { kind: 'table', table } | { kind: 'cell', table, row, col }
+  function targetElements(t) {
+    if (!t) return [];
+    if (t.kind === 'field') return $$(`[data-f="${CSS.escape(t.key)}"]`);
+    const container = document.querySelector(`[data-t="${CSS.escape(t.table)}"]`);
+    if (!container) return [];
+    if (t.kind === 'table') return [container.closest('table') || container];
+    const row = container.children[t.row];
+    const cell = row && row.querySelector(`[data-c="${CSS.escape(t.col)}"]`);
+    return cell ? [cell] : [];
+  }
+  function clearMarks() {
+    $$('.missing').forEach(el => el.classList.remove('missing'));
+    $$('.missing-table').forEach(el => el.classList.remove('missing-table'));
+  }
+  function mark(targets) {
+    clearMarks();
+    (targets || []).forEach(t => targetElements(t).forEach(el => el.classList.add(t.kind === 'table' ? 'missing-table' : 'missing')));
+  }
+  function focusTarget(t) {
+    const el = targetElements(t)[0];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (el.isContentEditable) setTimeout(() => el.focus({ preventScroll: true }), 350);
+  }
+
+  window.addEventListener('message', e => {
+    const m = e.data || {};
+    if (m.type === 'cm:highlight') mark(m.targets);
+    else if (m.type === 'cm:focus') focusTarget(m.target);
+    else if (m.type === 'cm:guides') document.body.classList.toggle('guides', !!m.value);
+    if (m.type === 'cm:setData') window.CMReport.setData(m.data);
+    else if (m.type === 'cm:getData') e.source?.postMessage({ type: 'cm:data', data: getData() }, e.origin === 'null' ? '*' : e.origin);
+    else if (m.type === 'cm:setEditable') window.CMReport.setEditable(m.value);
+    else if (m.type === 'cm:print') window.print();
+  });
+
+  /* ---------- boot ---------- */
+  addRunningChrome();
+  let restored = false;
+  if (USE_STORAGE) {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) { setData(JSON.parse(saved)); restored = true; }
+    } catch (e) { /* storage blocked or corrupt — start from template */ }
+  }
+  if (!restored) { applyEditable(); refreshAll(); }
+  statusEl.textContent = restored ? 'Draf dipulihkan' : '';
+  window.addEventListener('beforeprint', () => { document.activeElement?.blur?.(); refreshAll(); });
+  if (window.parent !== window) window.parent.postMessage({ type: 'cm:ready' }, '*');
+})();
+</script>
+</body>
+</html>

@@ -108,7 +108,7 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
   const tabs: RecordTab[] = [{ key: "info", label: "General Info", hint: record?.recordCode }];
   if (data) {
     for (const s of data.slots) {
-      const item = s.item as { status: string; scheduledDate?: string } | null;
+      const item = s.item as { status: string; scheduledDate?: string; sequence: number | null } | null;
       const done = Boolean(item && (kind === "corrective" ? isCorrectiveDone(item.status) : item.status === "Completed"));
       const hint = !item
         ? s.locked
@@ -118,12 +118,31 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
             : "Not planned"
         : kind === "preventive" && item.scheduledDate
           ? `${item.status} · ${formatShortDate(item.scheduledDate)}`
-          : item.status;
+          : s.part > 1
+            ? `${item.status} · with ${noun} ${item.sequence}`
+            : item.status;
       tabs.push({ key: String(s.sequence), label: `${noun} ${s.sequence}`, hint, locked: s.locked, done });
     }
   }
 
-  const lastLogged = data ? Math.max(0, ...data.slots.filter((s) => s.item).map((s) => s.sequence)) : 0;
+  // Only the last logged ticket can be deleted (tabs stay in order).
+  const lastItemId = (() => {
+    const logged = (data?.slots ?? []).filter((s) => s.item) as Array<{ item: { id: number; sequence: number | null } }>;
+    return logged.reduce<{ id: number; sequence: number } | null>(
+      (best, s) => ((s.item.sequence ?? 0) > (best?.sequence ?? 0) ? { id: s.item.id, sequence: s.item.sequence ?? 0 } : best),
+      null
+    )?.id;
+  })();
+  /** Free tabs from `sequence` on, up to the CM amount (how many tickets a new problem can use). */
+  const freeFrom = (sequence: number) => {
+    let n = 0;
+    for (const s of data?.slots ?? []) if (s.sequence >= sequence && s.sequence <= (record?.quota ?? 0) && !s.item && s.sequence === sequence + n) n++;
+    return n;
+  };
+  const tickets =
+    kind === "corrective" && data
+      ? [...new Map((data as CorrectiveRecordDetail).slots.filter((s) => s.item).map((s) => [s.item!.id, s.item!])).values()]
+      : [];
 
   return (
     <AppShell>
@@ -156,7 +175,15 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
               <div className="p-5">
                 {/* Visited tabs stay mounted (hidden) so unsaved edits survive switching tabs. */}
                 <div hidden={tab !== "info"}>
-                  <GeneralInfo key={record.updatedAt} record={record} used={record.used} done={record.done} canWrite={can("maintenance:write")} onSaved={reload} />
+                  <GeneralInfo
+                    key={record.updatedAt}
+                    record={record}
+                    used={record.used}
+                    done={record.done}
+                    tickets={tickets}
+                    canWrite={can("maintenance:write")}
+                    onSaved={reload}
+                  />
                 </div>
                 {data.slots.map((s) => {
                   const key = String(s.sequence);
@@ -170,8 +197,10 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
                           key={panelKey}
                           record={(data as CorrectiveRecordDetail).record}
                           slot={(data as CorrectiveRecordDetail).slots[s.sequence - 1]}
-                          isLast={Boolean(s.item) && s.sequence === lastLogged}
+                          isLast={Boolean(s.item) && s.item?.id === lastItemId}
+                          available={freeFrom(s.sequence)}
                           onChanged={reload}
+                          onOpenTab={(n) => choose(String(n))}
                         />
                       ) : (
                         <PreventiveVisitPanel

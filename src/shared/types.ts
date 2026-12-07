@@ -5,6 +5,7 @@
 // Services return `Wire<...>` values (Dates become ISO strings, exactly as JSON
 // sends them), so a drift between the API and these types fails to compile.
 import type * as db from "@/db/schema";
+import type { CmReportData } from "./cmReport";
 import type { MaintenanceKind, ServiceStatus, ServiceType } from "./constants";
 
 /** JSON wire form of a value: Date fields become ISO strings. */
@@ -37,7 +38,53 @@ interface Commentable {
 export type CorrectiveItem = Row<typeof db.correctiveMaintenances> &
   CustomerRef &
   AssigneeRef &
-  Commentable & { partnerName: string | null; productName: string | null; serviceCode: string | null };
+  Commentable & {
+    partnerName: string | null;
+    productName: string | null;
+    serviceCode: string | null;
+    /** Its CM report (only filled in on a Corrective record's detail). */
+    report?: CmReportMeta | null;
+  };
+
+/** State of a ticket's CM report, without the report itself. */
+export interface CmReportMeta {
+  /** When Confirm last generated the PDF (null = still a draft). */
+  confirmedAt: string | null;
+  confirmedByName: string | null;
+  pdfFileName: string | null;
+  pdfPages: number | null;
+  updatedAt: string;
+  /** The draft was edited after the last PDF was generated. */
+  outdated: boolean;
+}
+
+/** GET /api/maintenance/corrective/:id/report */
+export interface CmReportResponse {
+  ticket: {
+    id: number;
+    ticketCode: string;
+    title: string;
+    status: string;
+    recordId: number;
+    recordCode: string;
+    sequence: number;
+    ticketsUsed: number;
+    customerEmail: string | null;
+  };
+  /** May the user edit and confirm it (permission, and the tab is not locked)? */
+  editable: boolean;
+  locked: boolean;
+  /** Saved report, or null when it has never been opened. */
+  data: CmReportData | null;
+  meta: CmReportMeta | null;
+  /** Values from the ticket to start a new report with. */
+  prefill: CmReportPrefill;
+}
+
+export interface CmReportPrefill {
+  fields: Record<string, string>;
+  tables: CmReportData["tables"];
+}
 
 export type PreventiveItem = Row<typeof db.preventiveMaintenances> &
   CustomerRef &
@@ -130,7 +177,7 @@ export interface MaintenanceRecordBase {
 }
 
 export type CorrectiveRecordItem = MaintenanceRecordBase & {
-  /** Tickets logged so far, and how many of them are Resolved / Closed. */
+  /** CM tickets used so far (a problem can use several), and how many of them are Resolved / Closed. */
   used: number;
   done: number;
   /** The open ticket being worked on (lowest tab not yet finished), if any. */
@@ -150,6 +197,11 @@ export interface MaintenanceSlot<T> {
   sequence: number;
   item: T | null;
   locked: boolean;
+  /**
+   * 1 on the tab where the ticket was logged; 2, 3, … on the next tabs when one problem used
+   * several CM tickets (those tabs show the same ticket).
+   */
+  part: number;
 }
 
 export interface CorrectiveRecordDetail {

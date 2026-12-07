@@ -52,10 +52,19 @@ const correctiveTicketSchema = z.object({
   assigneeId: z.number().int().positive().optional().nullable(),
 });
 
-/** Log the ticket of tab `sequence` (Corrective 1, 2, ...) on a Corrective record. */
+/**
+ * Log the ticket of tab `sequence` (Corrective 1, 2, ...) on a Corrective record. One problem can use
+ * several of the service's CM tickets (`ticketsUsed`): it then fills that many tabs from `sequence`.
+ */
 export const correctiveCreateSchema = correctiveTicketSchema.extend({
   recordId: z.number().int().positive(),
   sequence: z.number().int().positive(),
+  ticketsUsed: z.number().int().min(1, "A problem uses at least 1 ticket").max(MAINTENANCE_MAX_SLOTS).default(1),
+  ticketsReason: z
+    .string()
+    .trim()
+    .min(5, "Explain why this problem uses that many tickets (at least 5 characters)")
+    .max(2000),
 });
 export const correctiveUpdateSchema = correctiveTicketSchema.partial();
 

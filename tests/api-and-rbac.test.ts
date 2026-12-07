@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { sampleReport } from "./fixtures/cmReportSample";
 
 const BASE_URL = process.env.TEST_BASE_URL ?? "http://127.0.0.1:3000";
 // The database starts empty except for the bootstrap admin (see src/db/seed.ts).
@@ -88,10 +89,11 @@ const cmTicket = (recordId: number, sequence: number, extra: Record<string, unkn
   category: "Network",
   subcategory: "Link Down",
   source: "Phone",
+  ticketsReason: "One link down at a single site",
   ...extra,
 });
 
-type Slot<T> = { sequence: number; locked: boolean; item: T | null };
+type Slot<T> = { sequence: number; locked: boolean; item: T | null; part?: number };
 
 async function loginAs(email: string, password = ADMIN_PASSWORD): Promise<string> {
   const { res, status, json } = await api("/api/auth/login", {
@@ -151,6 +153,9 @@ test("Health & authentication boundary checks", async () => {
     "/api/users",
     "/api/roles",
     "/api/settings",
+    "/api/maintenance/corrective/report-template",
+    "/api/maintenance/corrective/1/report",
+    "/api/maintenance/corrective/1/report/pdf",
   ]) {
     const unauth = await api(endpoint);
     assert.equal(unauth.status, 401, `${endpoint} must require authentication`);
@@ -688,6 +693,135 @@ test("Corrective: record tabs unlock in order, SLA default & breach alert, resol
   assert.equal((await api(`/api/maintenance/corrective/${id}`, { method: "DELETE" }, adminCookie)).status, 400);
   assert.equal((await api(`/api/maintenance/corrective/${secondId}`, { method: "DELETE" }, adminCookie)).status, 200);
   assert.equal((await api(`/api/maintenance/corrective/${id}`, { method: "DELETE" }, adminCookie)).status, 200);
+  await dropMaintenanceService(adminCookie, setup);
+});
+
+test("Corrective: one problem uses several CM tickets; CM report → Confirm → PDF, resolve, download", async () => {
+  const adminCookie = await loginAs(ADMIN_EMAIL);
+  const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) }, adminCookie);
+  const put = (path: string, body: unknown) => api(path, { method: "PUT", body: JSON.stringify(body) }, adminCookie);
+  const patch = (path: string, body: unknown) => api(path, { method: "PATCH", body: JSON.stringify(body) }, adminCookie);
+  const setup = await maintenanceService(adminCookie, { types: ["Corrective"], cmCount: 4, label: "Report" });
+  const recordId = setup.correctiveRecordId!;
+  type Ticket = { id: number; ticketCode: string; status: string; sequence: number; ticketsUsed: number; ticketsReason: string; report?: { confirmedAt: string | null; pdfFileName: string | null } | null };
+  const detail = async () =>
+    (await api(`/api/maintenance/corrective/records/${recordId}`, {}, adminCookie)).json as {
+      record: { used: number; done: number };
+      slots: Array<Slot<Ticket>>;
+    };
+
+  // How many tickets a problem uses: within the CM amount, and a reason is required
+  assert.equal((await post("/api/maintenance/corrective", cmTicket(recordId, 1, { ticketsUsed: 5 }))).status, 400, "more than the CM amount");
+  assert.equal((await post("/api/maintenance/corrective", cmTicket(recordId, 1, { ticketsUsed: 2, ticketsReason: "" }))).status, 400, "reason required");
+  const created = await post(
+    "/api/maintenance/corrective",
+    cmTicket(recordId, 1, { title: "Core switch and branch router down", ticketsUsed: 2, ticketsReason: "Two sites need separate on-site repairs", rootCause: "Power surge" })
+  );
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const ticket = (created.json as { item: Ticket }).item;
+  assert.equal(ticket.ticketsUsed, 2);
+
+  // Corrective 1 and 2 show the same ticket (2 is open with it); Corrective 3 waits for it
+  let d = await detail();
+  assert.deepEqual(
+    d.slots.map((s) => [s.sequence, s.item?.id ?? null, s.part, s.locked]),
+    [[1, ticket.id, 1, false], [2, ticket.id, 2, false], [3, null, 1, true], [4, null, 1, true]]
+  );
+  assert.equal(d.record.used, 2, "the problem uses 2 of the 4 CM tickets");
+  assert.equal((await post("/api/maintenance/corrective", cmTicket(recordId, 2))).status, 409, "Corrective 2 is used by the first ticket");
+  assert.equal((await post("/api/maintenance/corrective", cmTicket(recordId, 3))).status, 400, "Corrective 3 is locked until it is resolved");
+  assert.equal((await patch(`/api/services/${setup.serviceId}`, { cmCount: 1 })).status, 400, "CM amount can't drop below the tickets used");
+
+  // ---- CM report: the editor frame, a pre-filled start, drafts, and Confirm ----
+  const template = await api("/api/maintenance/corrective/report-template", {}, adminCookie);
+  assert.equal(template.status, 200);
+  assert.match(template.res.headers.get("content-type") ?? "", /text\/html/);
+  assert.match(template.text, /CMReport/);
+  assert.equal((await fetch(`${BASE_URL}/corrective/${recordId}/report/${ticket.id}`)).status, 200, "report page");
+
+  const opened = await api(`/api/maintenance/corrective/${ticket.id}/report`, {}, adminCookie);
+  assert.equal(opened.status, 200, JSON.stringify(opened.json));
+  const info = opened.json as { data: unknown; editable: boolean; prefill: { fields: Record<string, string>; tables: { timeline: unknown[] } }; ticket: { ticketsUsed: number } };
+  assert.equal(info.data, null, "no draft yet");
+  assert.equal(info.editable, true);
+  assert.equal(info.ticket.ticketsUsed, 2);
+  assert.equal(info.prefill.fields.ticket, ticket.ticketCode);
+  assert.equal(info.prefill.fields.severity, "P2", "High priority → High (P2)");
+  assert.equal(info.prefill.fields.rootCause, "Power surge");
+  assert.match(info.prefill.fields.customer, /Report Cust/);
+  assert.equal(info.prefill.tables.timeline.length, 4);
+  assert.equal((await api(`/api/maintenance/corrective/${ticket.id}/report/pdf`, {}, adminCookie)).status, 404, "no PDF before Confirm");
+
+  // A draft is saved as-is; Confirm refuses while parts are empty or still template hints
+  const draft = { fields: { ...info.prefill.fields }, images: {}, tables: info.prefill.tables };
+  const saved = await put(`/api/maintenance/corrective/${ticket.id}/report`, { data: draft });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal((saved.json as { meta: { confirmedAt: string | null } }).meta.confirmedAt, null);
+  assert.equal((await put(`/api/maintenance/corrective/${ticket.id}/report`, { data: { ...draft, images: { logoCustomer: "data:text/html;base64,PGI+" } } })).status, 400, "pictures must be PNG / JPEG");
+  const incomplete = await post(`/api/maintenance/corrective/${ticket.id}/report/confirm`, { data: draft });
+  assert.equal(incomplete.status, 400);
+  const problems = (incomplete.json as { details: { problems: Array<{ label: string; target: { kind: string; key?: string } }> } }).details.problems;
+  assert.ok(problems.some((p) => p.target.kind === "field" && p.target.key === "components"), "1.1 Komponen still empty");
+  assert.equal((await detail()).slots[0].item?.status, "Reported", "nothing resolved yet");
+
+  // Complete report → PDF stored, ticket resolved with the report's root cause and actions
+  const confirmed = await post(`/api/maintenance/corrective/${ticket.id}/report/confirm`, { data: sampleReport(), notifyCustomer: true });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.json));
+  const result = confirmed.json as { item: { status: string; resolutionDetail: string }; pages: number; resolved: boolean; meta: { confirmedAt: string; pdfFileName: string } };
+  assert.equal(result.resolved, true);
+  assert.equal(result.item.status, "Resolved");
+  assert.match(result.item.resolutionDetail, /^Root cause: Partisi \/var/);
+  assert.equal(result.meta.pdfFileName, `CM-Report-${ticket.ticketCode}.pdf`);
+  assert.ok(result.pages >= 9, `pages: ${result.pages}`);
+
+  const pdf = await fetch(`${BASE_URL}/api/maintenance/corrective/${ticket.id}/report/pdf`, { headers: { cookie: adminCookie } });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.match(pdf.headers.get("content-disposition") ?? "", new RegExp(`^attachment; filename="CM-Report-${ticket.ticketCode}\\.pdf"`));
+  const bytes = Buffer.from(await pdf.arrayBuffer());
+  assert.equal(bytes.subarray(0, 8).toString("latin1"), "%PDF-1.4");
+  assert.match(bytes.subarray(-6).toString("latin1"), /%%EOF\n$/);
+
+  // The record lists the finished ticket with its report; Corrective 3 opens
+  d = await detail();
+  assert.equal(d.slots[0].item?.report?.pdfFileName, `CM-Report-${ticket.ticketCode}.pdf`);
+  assert.deepEqual(d.slots.map((s) => s.locked), [false, false, false, true]);
+  assert.equal(d.record.done, 2);
+  const history = (await api(`/api/activities?entityType=corrective&entityId=${ticket.id}`, {}, adminCookie)).json as { items: Array<{ category: string; subject: string; body: string }> };
+  assert.ok(history.items.some((a) => a.category === "CM Report"), "report confirmation is in the history");
+  assert.ok(
+    history.items.some((a) => a.subject.startsWith("Your incident") && a.body.includes(`Attached: CM-Report-${ticket.ticketCode}.pdf`)),
+    "the customer email carries the PDF"
+  );
+
+  // Confirming again (e.g. after a correction) regenerates the PDF; the ticket stays resolved
+  const again = await post(`/api/maintenance/corrective/${ticket.id}/report/confirm`, { data: sampleReport() });
+  assert.equal(again.status, 200);
+  assert.equal((again.json as { resolved: boolean }).resolved, false);
+
+  // Viewers can download but not edit
+  const viewer = await createTempUser(adminCookie, "viewer");
+  const viewerCookie = await loginAs(viewer.email, viewer.password);
+  assert.equal((await api(`/api/maintenance/corrective/${ticket.id}/report/pdf`, {}, viewerCookie)).status, 200);
+  assert.equal(((await api(`/api/maintenance/corrective/${ticket.id}/report`, {}, viewerCookie)).json as { editable: boolean }).editable, false);
+  assert.equal((await api(`/api/maintenance/corrective/${ticket.id}/report`, { method: "PUT", body: JSON.stringify({ data: draft }) }, viewerCookie)).status, 403);
+  assert.equal((await api(`/api/users/${viewer.id}`, { method: "DELETE" }, adminCookie)).status, 200);
+
+  // The next problem uses the remaining tickets; the report of a deleted ticket comes back with it
+  const third = await post("/api/maintenance/corrective", cmTicket(recordId, 3, { ticketsUsed: 2, ticketsReason: "Needs a second visit for the spare part" }));
+  assert.equal(third.status, 201, JSON.stringify(third.json));
+  const thirdId = (third.json as { item: { id: number } }).item.id;
+  assert.equal((await api(`/api/maintenance/corrective/${thirdId}`, { method: "DELETE" }, adminCookie)).status, 200);
+  assert.equal((await api(`/api/maintenance/corrective/${ticket.id}`, { method: "DELETE" }, adminCookie)).status, 200);
+  assert.equal((await api(`/api/maintenance/corrective/${ticket.id}/report/pdf`, {}, adminCookie)).status, 404, "binned with the ticket");
+  const bin = (await api("/api/recycle-bin", {}, adminCookie)).json as { items: Array<{ id: number; module: string; entityId: number; includes: string | null }> };
+  const entry = bin.items.find((e) => e.module === "corrective" && e.entityId === ticket.id);
+  assert.ok(entry);
+  assert.match(entry.includes ?? "", /CM report/);
+  assert.equal((await post(`/api/recycle-bin/${entry.id}/restore`, {})).status, 200);
+  const restored = await fetch(`${BASE_URL}/api/maintenance/corrective/${ticket.id}/report/pdf`, { headers: { cookie: adminCookie } });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(Buffer.from(await restored.arrayBuffer()).subarray(0, 8).toString("latin1"), "%PDF-1.4");
   await dropMaintenanceService(adminCookie, setup);
 });
 

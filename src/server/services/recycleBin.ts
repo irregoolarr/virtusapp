@@ -43,6 +43,7 @@ const TABLES: Record<string, { one: string; many: string; code?: string; title?:
   business_partners: { one: "business partner", many: "business partners", code: "code", title: "name" },
   service_numbers: { one: "service number", many: "service numbers", code: "service_number", title: "title" },
   maintenance_records: { one: "maintenance record", many: "maintenance records", code: "record_code" },
+  corrective_reports: { one: "CM report", many: "CM reports", code: "pdf_file_name" },
   products: { one: "product", many: "products", code: "sku", title: "name" },
   events: { one: "event", many: "events", code: "event_code", title: "title" },
   email_alert_logs: { one: "email log", many: "email logs" },
@@ -147,6 +148,13 @@ export async function moveToRecycleBin(module: BinModule, id: number, actorId: n
       payload,
       deletedById: actorId,
     });
+    // Delete what cascades ourselves, deepest first, then the record. Left to the cascades alone, Postgres can
+    // fail: deleting a customer blanks both the customer and the service of a Corrective ticket, and that second
+    // change re-checks the ticket against its maintenance record after the record is gone but before the
+    // record's cascade reaches the ticket.
+    for (const saved of payload.rows.slice(1).reverse()) {
+      await tx.execute(sql`delete from ${ident(saved.table)} where id = ${Number(saved.row.id)}`);
+    }
     await tx.execute(sql`delete from ${ident(table)} where id = ${id}`);
   });
 

@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { activities, db, users } from "@/db";
 import type { AuthenticatedUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
-import { sendAlertEmail } from "@/lib/mailer";
+import { sendAlertEmail, type MailAttachment } from "@/lib/mailer";
 import type { EntityType } from "@/server/entities";
 import { ApiError, notFound, serialize } from "@/server/http";
 import type { ActivityItem } from "@/shared/types";
@@ -40,22 +40,24 @@ export async function notifyByEmail(params: {
   subject: string;
   body: string;
   actorId?: number | null;
+  attachments?: MailAttachment[];
 }): Promise<void> {
   const recipients = params.to.filter(Boolean);
   if (recipients.length === 0) return;
   let status = "Failed";
   try {
-    status = (await sendAlertEmail({ recipients, subject: params.subject, body: params.body })).status;
+    status = (await sendAlertEmail({ recipients, subject: params.subject, body: params.body, attachments: params.attachments })).status;
   } catch {
     status = "Failed";
   }
+  const attached = params.attachments?.length ? `\nAttached: ${params.attachments.map((a) => a.filename).join(", ")}` : "";
   await logActivity({
     entityType: params.entityType,
     entityId: params.entityId,
     type: "Email",
     category: "Outgoing Email",
     subject: params.subject,
-    body: `To: ${recipients.join(", ")}\nDelivery: ${status}\n\n${params.body}`,
+    body: `To: ${recipients.join(", ")}\nDelivery: ${status}${attached}\n\n${params.body}`,
     actorId: params.actorId,
   });
 }

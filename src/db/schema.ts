@@ -13,6 +13,7 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 import type { ServiceType } from "../shared/constants";
+import type { CmReportData } from "../shared/cmReport";
 
 /** Raw file bytes (used only when Google Drive storage is not configured). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -221,9 +222,36 @@ export const correctiveMaintenances = pgTable("corrective_maintenances", {
   /** The Corrective record this ticket belongs to, and its tab number (Corrective 1, 2, ...). */
   recordId: integer("record_id").references(() => maintenanceRecords.id, { onDelete: "cascade" }),
   sequence: integer("sequence"),
+  /**
+   * CM tickets (from the service's CM amount) this problem uses: it fills tabs
+   * sequence .. sequence + ticketsUsed - 1. Null on older rows means 1.
+   */
+  ticketsUsed: integer("tickets_used").default(1),
+  /** Why the problem needs that many tickets (asked when it is logged). */
+  ticketsReason: text("tickets_reason"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("corrective_record_sequence_idx").on(t.recordId, t.sequence)]);
+
+/**
+ * The CM report of a Corrective ticket: the editor's data (draft while it is being filled in) and,
+ * once confirmed, the generated PDF that is downloaded from the record's General Info tab.
+ */
+export const correctiveReports = pgTable("corrective_reports", {
+  id: serial("id").primaryKey(),
+  ticketId: integer("ticket_id")
+    .notNull()
+    .unique()
+    .references(() => correctiveMaintenances.id, { onDelete: "cascade" }),
+  data: jsonb("data").$type<CmReportData>().notNull(),
+  pdf: bytea("pdf"),
+  pdfFileName: varchar("pdf_file_name", { length: 200 }),
+  pdfPages: integer("pdf_pages"),
+  confirmedAt: timestamp("confirmed_at"),
+  confirmedById: integer("confirmed_by_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
 
 export const preventiveMaintenances = pgTable("preventive_maintenances", {
   id: serial("id").primaryKey(),

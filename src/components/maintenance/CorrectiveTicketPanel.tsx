@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCheck, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { CheckCheck, Download, FileText, Layers, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { Pill, severityTone } from "@/components/grid/cells";
-import { TextButton } from "@/components/Dialog";
+import { Dialog, TextButton } from "@/components/Dialog";
 import { ActivityHistory } from "@/components/records/ActivityHistory";
 import { AttachmentsPanel, uploadAttachments } from "@/components/records/AttachmentsPanel";
 import { FieldLabel, inputClass } from "@/components/FormFields";
@@ -15,9 +16,19 @@ import { CM_CATEGORIES, CM_CATEGORY_NAMES, CM_SOURCES, CORRECTIVE_STAGES, SEVERI
 import { defaultSlaDue, slaInfo } from "@/shared/sla";
 import type { CorrectiveItem, CorrectiveRecordItem, MaintenanceSlot } from "@/shared/types";
 
-/** Stages that can be chosen in the form; Resolved / Closed go through the actions. */
+/** Stages that can be chosen in the form; Resolved / Closed go through the CM report and the actions. */
 const WORK_STAGES = CORRECTIVE_STAGES.filter((s) => !isCorrectiveDone(s));
 const SLA_TONE = { breached: "critical", missed: "critical", "at-risk": "high", "on-track": "normal", met: "done", none: "low" } as const;
+
+/** "Corrective 2" or "Corrective 2–3" for a problem that used two tickets. */
+export function correctiveTabs(sequence: number | null, ticketsUsed: number | null): string {
+  const n = Math.max(1, ticketsUsed ?? 1);
+  if (!sequence) return "Corrective";
+  return n > 1 ? `Corrective ${sequence}–${sequence + n - 1}` : `Corrective ${sequence}`;
+}
+
+export const reportPagePath = (recordId: number, ticketId: number) => `/corrective/${recordId}/report/${ticketId}`;
+export const reportPdfPath = (ticketId: number) => `/api/maintenance/corrective/${ticketId}/report/pdf`;
 
 function initialForm(record: CorrectiveRecordItem, item: CorrectiveItem | null) {
   if (item) {
@@ -53,72 +64,115 @@ function initialForm(record: CorrectiveRecordItem, item: CorrectiveItem | null) 
   };
 }
 
-/** One "Corrective k" tab: log the ticket, or work it through Resolve → Close (or Reopen). */
+/**
+ * One "Corrective k" tab: log the ticket (choosing how many CM tickets the problem uses), work it, and
+ * resolve it through the CM report. A problem that uses several tickets fills several tabs: the later
+ * ones show the same ticket, read-only.
+ */
 export function CorrectiveTicketPanel({
   record,
   slot,
   isLast,
+  available,
   onChanged,
+  onOpenTab,
 }: {
   record: CorrectiveRecordItem;
   slot: MaintenanceSlot<CorrectiveItem>;
   /** The last logged ticket (only that one may be deleted, so tabs stay in order). */
   isLast: boolean;
+  /** Free tabs from this one on (how many tickets a new problem can use). */
+  available: number;
   onChanged: () => Promise<void>;
+  onOpenTab: (sequence: number) => void;
 }) {
   const { lookups, can } = useAuth();
   const { notify } = useToast();
   const canWrite = can("maintenance:write");
   const item = slot.item;
   const k = slot.sequence;
+  const continuation = Boolean(item && slot.part > 1);
   const done = Boolean(item && isCorrectiveDone(item.status));
   const editable = canWrite && !slot.locked;
+  const formEditable = editable && !continuation;
+  const used = Math.max(1, item?.ticketsUsed ?? 1);
 
   const [form, setForm] = useState(() => initialForm(record, item));
   const [dueTouched, setDueTouched] = useState(Boolean(item));
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
-  const [action, setAction] = useState<null | "resolve" | "close" | "reopen">(null);
+  const [action, setAction] = useState<null | "close" | "reopen">(null);
   const [actionText, setActionText] = useState("");
-  const [notifyCustomer, setNotifyCustomer] = useState(Boolean(record.service.customerEmail));
+  // "Log Corrective k" asks how many CM tickets the problem uses, and why.
+  const [logOpen, setLogOpen] = useState(false);
+  const [ticketCount, setTicketCount] = useState(1);
+  const [ticketReason, setTicketReason] = useState("");
 
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const save = async (e: React.FormEvent) => {
+  const body = () => ({
+    title: form.title,
+    description: form.description,
+    severity: form.severity,
+    // Resolved / Closed go through the CM report and the actions, not the form.
+    ...(!done && { status: form.status }),
+    category: form.category,
+    subcategory: form.subcategory,
+    source: form.source,
+    rootCause: form.rootCause || null,
+    ...(done && { resolutionDetail: form.resolutionDetail || null }),
+    dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : null,
+    partnerId: form.partnerId ? Number(form.partnerId) : null,
+    assigneeId: form.assigneeId ? Number(form.assigneeId) : null,
+  });
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!item) {
+      setTicketCount(1);
+      setTicketReason("");
+      setLogOpen(true);
+      return;
+    }
     setSaving(true);
     try {
-      const body = {
-        title: form.title,
-        description: form.description,
-        severity: form.severity,
-        // Resolved / Closed go through the actions, not the form.
-        ...(!done && { status: form.status }),
-        category: form.category,
-        subcategory: form.subcategory,
-        source: form.source,
-        rootCause: form.rootCause || null,
-        ...(done && { resolutionDetail: form.resolutionDetail || null }),
-        dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : null,
-        partnerId: form.partnerId ? Number(form.partnerId) : null,
-        assigneeId: form.assigneeId ? Number(form.assigneeId) : null,
-      };
-      const res = await fetch(item ? `/api/maintenance/corrective/${item.id}` : "/api/maintenance/corrective", {
-        method: item ? "PATCH" : "POST",
+      const res = await fetch(`/api/maintenance/corrective/${item.id}`, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(item ? body : { ...body, recordId: record.id, sequence: k }),
+        body: JSON.stringify(body()),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         notify(data.error || "Failed to save the ticket", "error");
         return;
       }
-      if (!item && pendingFiles.length > 0) {
+      notify(`${correctiveTabs(item.sequence, item.ticketsUsed)} updated`);
+      await onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const logTicket = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/maintenance/corrective", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body(), recordId: record.id, sequence: k, ticketsUsed: ticketCount, ticketsReason: ticketReason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Failed to log the ticket", "error");
+        return;
+      }
+      if (pendingFiles.length > 0) {
         const failed = await uploadAttachments("corrective", data.item.id, pendingFiles);
         if (failed.length) notify(`Ticket logged, but these files failed: ${failed.join(", ")}`, "error");
       }
-      notify(item ? `Corrective ${k} updated` : `Corrective ${k} logged as ${data.item.ticketCode}`);
+      notify(`${correctiveTabs(k, ticketCount)} logged as ${data.item.ticketCode}`);
       setPendingFiles([]);
+      setLogOpen(false);
       await onChanged();
     } finally {
       setSaving(false);
@@ -128,21 +182,19 @@ export function CorrectiveTicketPanel({
   const runAction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!item || !action) return;
-    const body =
-      action === "resolve" ? { resolutionDetail: actionText, notifyCustomer } : action === "close" ? { note: actionText } : { reason: actionText };
     setSaving(true);
     try {
       const res = await fetch(`/api/maintenance/corrective/${item.id}/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(action === "close" ? { note: actionText } : { reason: actionText }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         notify(data.error || `Could not ${action} the ticket`, "error");
         return;
       }
-      notify(`${item.ticketCode} ${action === "resolve" ? "resolved" : action === "close" ? "closed" : "reopened"}`);
+      notify(`${item.ticketCode} ${action === "close" ? "closed" : "reopened"}`);
       setAction(null);
       await onChanged();
     } finally {
@@ -151,7 +203,7 @@ export function CorrectiveTicketPanel({
   };
 
   const remove = async () => {
-    if (!item || !window.confirm(`Delete ${item.ticketCode} (Corrective ${k})? Its history and attachments go to the Recycle Bin.`)) return;
+    if (!item || !window.confirm(`Delete ${item.ticketCode} (${correctiveTabs(item.sequence, item.ticketsUsed)})? Its history, attachments and CM report go to the Recycle Bin.`)) return;
     const res = await fetch(`/api/maintenance/corrective/${item.id}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -162,12 +214,10 @@ export function CorrectiveTicketPanel({
     await onChanged();
   };
 
-  const openAction = (next: "resolve" | "close" | "reopen") => {
-    setActionText(next === "resolve" ? item?.resolutionDetail ?? "" : "");
-    setAction(next);
-  };
-
   const sla = item ? slaInfo(item, Date.now()) : null;
+  const report = item?.report ?? null;
+  const pdfReady = Boolean(report?.confirmedAt);
+  const buttonClass = "inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold uppercase tracking-[0.02em] transition-colors";
 
   return (
     <div className="space-y-4">
@@ -188,30 +238,48 @@ export function CorrectiveTicketPanel({
             <p className="mt-1 text-[12.5px] text-[#6B7280]">Not logged yet. The SLA clock starts when you log it.</p>
           )}
         </div>
-        {item && editable && (
+        {item && (
           <div className="flex flex-wrap gap-1">
-            {!done && (
-              <TextButton tone="primary" onClick={() => openAction("resolve")}>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCheck className="w-4 h-4" /> Resolve
-                </span>
-              </TextButton>
+            {editable && !done && (
+              <Link href={reportPagePath(record.id, item.id)} className={cn(buttonClass, "bg-[#1668AC] text-white hover:bg-[#0F4F86]")}>
+                <CheckCheck className="w-4 h-4" /> Resolved
+              </Link>
             )}
-            {item.status === "Resolved" && (
-              <TextButton onClick={() => openAction("close")}>
+            {pdfReady && (
+              <a href={reportPdfPath(item.id)} download className={cn(buttonClass, "text-[#1668AC] hover:bg-[#EDF2F6]")}>
+                <Download className="w-4 h-4" /> CM Report
+              </a>
+            )}
+            {editable && done && (
+              <Link href={reportPagePath(record.id, item.id)} className={cn(buttonClass, "text-[#1668AC] hover:bg-[#EDF2F6]")}>
+                <FileText className="w-4 h-4" /> {pdfReady ? "Edit Report" : "Create Report"}
+              </Link>
+            )}
+            {editable && item.status === "Resolved" && (
+              <TextButton
+                onClick={() => {
+                  setActionText("");
+                  setAction("close");
+                }}
+              >
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4" /> Close
                 </span>
               </TextButton>
             )}
-            {done && (
-              <TextButton onClick={() => openAction("reopen")}>
+            {editable && done && (
+              <TextButton
+                onClick={() => {
+                  setActionText("");
+                  setAction("reopen");
+                }}
+              >
                 <span className="inline-flex items-center gap-1.5">
                   <RotateCcw className="w-4 h-4" /> Reopen
                 </span>
               </TextButton>
             )}
-            {isLast && can("maintenance:delete") && (
+            {editable && isLast && !continuation && can("maintenance:delete") && (
               <TextButton tone="danger" onClick={() => void remove()}>
                 <span className="inline-flex items-center gap-1.5">
                   <Trash2 className="w-4 h-4" /> Delete
@@ -224,62 +292,65 @@ export function CorrectiveTicketPanel({
 
       {slot.locked && <LockedNotice>Corrective {k} opens once Corrective {k - 1} is resolved or closed.</LockedNotice>}
 
+      {item && used > 1 && (
+        <div className="flex items-start gap-2.5 rounded-sm border border-[#BFD7EA] bg-[#EEF5FB] px-3.5 py-2.5 text-[12.5px] text-[#1F3B57]">
+          <Layers className="w-4 h-4 mt-px shrink-0 text-[#1668AC]" />
+          <div className="space-y-0.5">
+            <p>
+              {continuation ? (
+                <>
+                  Corrective {k} is part of <strong>{item.ticketCode}</strong>, logged on{" "}
+                  <button type="button" onClick={() => onOpenTab(item.sequence!)} className="font-semibold text-[#1668AC] underline underline-offset-2">
+                    Corrective {item.sequence}
+                  </button>
+                  : one problem that uses {used} CM tickets ({correctiveTabs(item.sequence, used)}). Its details are copied here; edit them on Corrective {item.sequence}.
+                </>
+              ) : (
+                <>
+                  This problem uses <strong>{used} CM tickets</strong>: {correctiveTabs(item.sequence, used)} show the same ticket.
+                </>
+              )}
+            </p>
+            {item.ticketsReason && <p className="text-[#4B5563]">Reason: {item.ticketsReason}</p>}
+          </div>
+        </div>
+      )}
+
+      {item && !done && report && !continuation && (
+        <p className="text-[12px] text-[#6B7280]">CM report draft saved {formatDateTime(report.updatedAt)}. Press Resolved to finish it.</p>
+      )}
+
       {action && item && (
         <form onSubmit={runAction} className="space-y-3 rounded-sm border border-[#BFD7EA] bg-[#F5F9FD] p-4">
-          <h3 className="text-[13px] font-semibold text-[#2B3036]">
-            {action === "resolve" ? `Resolve ${item.ticketCode}` : action === "close" ? `Close ${item.ticketCode}` : `Reopen ${item.ticketCode}`}
-          </h3>
-          <FieldLabel label={action === "resolve" ? "Resolution Detail" : action === "close" ? "Note (optional)" : "Reason"} required={action !== "close"}>
+          <h3 className="text-[13px] font-semibold text-[#2B3036]">{action === "close" ? `Close ${item.ticketCode}` : `Reopen ${item.ticketCode}`}</h3>
+          <FieldLabel label={action === "close" ? "Note (optional)" : "Reason"} required={action !== "close"}>
             <textarea
               rows={4}
               required={action !== "close"}
               minLength={action === "close" ? undefined : 5}
-              maxLength={5000}
+              maxLength={2000}
               value={actionText}
               onChange={(e) => setActionText(e.target.value)}
-              placeholder={
-                action === "resolve"
-                  ? "What was the fix? e.g. Replaced faulty SFP on core switch port Gi1/0/24, link stable for 30 minutes."
-                  : action === "close"
-                    ? "e.g. Customer confirmed by phone."
-                    : "e.g. Customer reports the link dropped again at 14:20."
-              }
+              placeholder={action === "close" ? "e.g. Customer confirmed by phone." : "e.g. Customer reports the link dropped again at 14:20."}
               className={inputClass}
             />
           </FieldLabel>
-          {action === "resolve" && (
-            <label className={cn("flex items-start gap-2 text-[13px]", record.service.customerEmail ? "text-[#2B3036]" : "text-[#8A94A0]")}>
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                disabled={!record.service.customerEmail}
-                checked={notifyCustomer && Boolean(record.service.customerEmail)}
-                onChange={(e) => setNotifyCustomer(e.target.checked)}
-              />
-              <span>
-                Email the customer the resolution
-                {record.service.customerEmail ? ` (${record.service.customerEmail})` : " (no customer contact email)"}
-              </span>
-            </label>
-          )}
           <p className="text-[12px] text-[#6B7280]">
-            {action === "resolve"
-              ? `Resolving finishes Corrective ${k}${k < record.quota ? ` and opens Corrective ${k + 1}` : ""}.`
-              : action === "reopen"
-                ? `The ticket goes back to Diagnosing with a fresh SLA target${k < record.quota ? `, and Corrective ${k + 1} locks again until it is resolved` : ""}.`
-                : "Close once the customer has confirmed the fix. It can still be reopened later."}
+            {action === "reopen"
+              ? `The ticket goes back to Diagnosing with a fresh SLA target${k < record.quota ? ", and the next Corrective tab locks again until it is resolved" : ""}. Press Resolved again to update the CM report.`
+              : "Close once the customer has confirmed the fix. It can still be reopened later."}
           </p>
           <div className="flex justify-end gap-1">
             <TextButton onClick={() => setAction(null)}>Cancel</TextButton>
             <TextButton type="submit" tone="primary" disabled={saving || (action !== "close" && actionText.trim().length < 5)}>
-              {saving ? "Saving..." : action === "resolve" ? "Resolve" : action === "close" ? "Close ticket" : "Reopen"}
+              {saving ? "Saving..." : action === "close" ? "Close ticket" : "Reopen"}
             </TextButton>
           </div>
         </form>
       )}
 
-      <form onSubmit={save} className="space-y-4">
-        <fieldset disabled={!editable} className={cn("space-y-4", !editable && "opacity-60")}>
+      <form onSubmit={submit} className="space-y-4">
+        <fieldset disabled={!formEditable} className={cn("space-y-4", !formEditable && "opacity-60")}>
           <FieldLabel label="Corrective Title" required>
             <input type="text" required value={form.title} onChange={(e) => set("title", e.target.value)} className={inputClass} />
           </FieldLabel>
@@ -397,19 +468,71 @@ export function CorrectiveTicketPanel({
           )}
         </fieldset>
 
-        {!slot.locked && (
+        {!slot.locked && !continuation && (
           <AttachmentsPanel entityType="corrective" entityId={item?.id ?? null} canEdit={editable} pending={pendingFiles} onPendingChange={setPendingFiles} />
         )}
-        {editable && (
+        {formEditable && (
           <div className="flex justify-end">
             <button type="submit" disabled={saving} className="px-4 py-2 rounded-sm bg-[#1668AC] hover:bg-[#0F4F86] text-white text-[13px] font-medium disabled:opacity-45">
-              {saving ? "Saving..." : item ? `Save Corrective ${k}` : `Log Corrective ${k}`}
+              {saving ? "Saving..." : item ? `Save ${correctiveTabs(item.sequence, item.ticketsUsed)}` : `Log Corrective ${k}`}
             </button>
           </div>
         )}
       </form>
 
-      {item && <ActivityHistory entityType="corrective" entityId={item.id} canEdit={editable} />}
+      {item && !continuation && <ActivityHistory entityType="corrective" entityId={item.id} canEdit={editable} />}
+
+      <Dialog
+        open={logOpen}
+        title={`Log Corrective ${k}`}
+        onClose={() => setLogOpen(false)}
+        footer={
+          <>
+            <TextButton onClick={() => setLogOpen(false)}>Cancel</TextButton>
+            <TextButton tone="primary" onClick={() => void logTicket()} disabled={saving || ticketReason.trim().length < 5}>
+              {saving ? "Saving..." : "Confirm"}
+            </TextButton>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div className="rounded-sm border border-[#D9DEE3] bg-[#F6F7F8] px-3.5 py-2.5 text-[13px] text-[#2B3036]">
+            Tickets available: <strong className="tabular-nums">{available}</strong> of {record.quota}
+            <span className="text-[#6B7280]"> (Corrective {k}–{k + available - 1} are free)</span>
+          </div>
+          <FieldLabel label="Tickets used to solve this problem" required>
+            <select value={ticketCount} onChange={(e) => setTicketCount(Number(e.target.value))} className={inputClass}>
+              {Array.from({ length: Math.max(1, available) }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n} ticket{n === 1 ? "" : "s"}
+                  {n > 1 ? ` (Corrective ${k}–${k + n - 1})` : ` (Corrective ${k})`}
+                </option>
+              ))}
+            </select>
+          </FieldLabel>
+          <FieldLabel label={`Why does this problem use ${ticketCount} ticket${ticketCount === 1 ? "" : "s"}?`} required>
+            <textarea
+              rows={3}
+              required
+              minLength={5}
+              maxLength={2000}
+              value={ticketReason}
+              onChange={(e) => setTicketReason(e.target.value)}
+              placeholder={
+                ticketCount > 1
+                  ? "e.g. Two sites affected: core switch at HQ and the branch router both need on-site repair."
+                  : "e.g. Single link failure on one site, fixed remotely."
+              }
+              className={inputClass}
+            />
+          </FieldLabel>
+          <p className="text-[12px] text-[#6B7280]">
+            {ticketCount > 1
+              ? `Corrective ${k + 1}${ticketCount > 2 ? `–${k + ticketCount - 1}` : ""} will show a copy of this ticket's details and open together with Corrective ${k}. The next free tab unlocks once the ticket is resolved.`
+              : "The next Corrective tab unlocks once this ticket is resolved."}
+          </p>
+        </div>
+      </Dialog>
     </div>
   );
 }

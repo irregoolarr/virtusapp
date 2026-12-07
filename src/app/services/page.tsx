@@ -8,6 +8,7 @@ import { DataGrid, GridPage, GridSelect, type GridColumn } from "@/components/gr
 import { DetailList } from "@/components/grid/DetailPane";
 import { Mono, Pill } from "@/components/grid/cells";
 import { RecordModal } from "@/components/RecordModal";
+import { MoneyInput } from "@/components/MoneyInput";
 import { FieldLabel, FormActions, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
@@ -499,14 +500,14 @@ export default function ServicesPage() {
                 <p className="text-[12.5px] text-[#6B7280]">Tick a Service Type above to enter its price.</p>
               )}
               {form.installation && (
-                <FieldLabel label="Installation: Total Price Install (IDR)">
-                  <input type="number" min={0} value={form.installPriceIdr} onChange={(e) => set("installPriceIdr", Number(e.target.value))} className={inputClass} />
+                <FieldLabel label="Installation Total Price (IDR)">
+                  <MoneyInput value={form.installPriceIdr} onChange={(v) => set("installPriceIdr", v)} />
                 </FieldLabel>
               )}
               {showPm && (
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-3">
                   <FieldLabel label="PM Price (IDR)">
-                    <input type="number" min={0} value={form.pmPriceIdr} onChange={(e) => set("pmPriceIdr", Number(e.target.value))} className={inputClass} />
+                    <MoneyInput value={form.pmPriceIdr} onChange={(v) => set("pmPriceIdr", v)} />
                   </FieldLabel>
                   <FieldLabel label="Amount of PM (visits)" required>
                     <input
@@ -524,7 +525,7 @@ export default function ServicesPage() {
               {showCm && (
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-3">
                   <FieldLabel label="CM Price (IDR)">
-                    <input type="number" min={0} value={form.cmPriceIdr} onChange={(e) => set("cmPriceIdr", Number(e.target.value))} className={inputClass} />
+                    <MoneyInput value={form.cmPriceIdr} onChange={(v) => set("cmPriceIdr", v)} />
                   </FieldLabel>
                   <FieldLabel label="Amount of CM (tickets)" required>
                     <input

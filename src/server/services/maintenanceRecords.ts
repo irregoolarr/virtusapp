@@ -30,6 +30,7 @@ import type {
 } from "@/shared/types";
 import type { z } from "zod";
 import { nextFormattedCode, nextSequence } from "./common";
+import { reportMetas } from "./cmReports";
 import { listCorrective } from "./corrective";
 import { listPreventive } from "./preventive";
 import { presentService, type ServiceRow } from "./serviceView";
@@ -81,21 +82,42 @@ async function recordBase(id: number, kind: MaintenanceKind): Promise<Maintenanc
   return base;
 }
 
-/** How far a record has got: items logged, items finished, and the one being worked on now. */
-function progress<T extends { sequence: number | null }>(items: T[], done: (t: T) => boolean) {
+/** How many tabs an item fills: a Corrective ticket can use several CM tickets. */
+const spanOf = (item: { ticketsUsed?: number | null }) => Math.max(1, item.ticketsUsed ?? 1);
+
+/** How far a record has got: tabs used, tabs finished, and the item being worked on now. */
+function progress<T extends { sequence: number | null; ticketsUsed?: number | null }>(items: T[], done: (t: T) => boolean) {
   const ordered = [...items].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
-  return { used: items.length, done: items.filter(done).length, current: ordered.find((t) => !done(t)) ?? null };
+  const sum = (list: T[]) => list.reduce((n, t) => n + spanOf(t), 0);
+  return { used: sum(items), done: sum(items.filter(done)), current: ordered.find((t) => !done(t)) ?? null };
 }
 
-/** Tabs 1..N (N = the amount on the service, or more if items exist beyond it); tab k waits for tab k-1. */
-function slots<T extends { sequence: number | null }>(quota: number, items: T[], done: (t: T) => boolean): MaintenanceSlot<T>[] {
-  const bySequence = new Map<number, T>();
-  for (const item of items) if (item.sequence) bySequence.set(item.sequence, item);
-  const last = Math.max(quota, 0, ...bySequence.keys());
+/**
+ * Tabs 1..N (N = the amount on the service, or more if items exist beyond it). An item fills the tabs
+ * it uses; the tab after it waits until it is finished.
+ */
+function slots<T extends { sequence: number | null; ticketsUsed?: number | null }>(
+  quota: number,
+  items: T[],
+  done: (t: T) => boolean
+): MaintenanceSlot<T>[] {
+  const bySlot = new Map<number, { item: T; part: number }>();
+  for (const item of items) {
+    if (!item.sequence) continue;
+    for (let i = 0; i < spanOf(item); i++) bySlot.set(item.sequence + i, { item, part: i + 1 });
+  }
+  const last = Math.max(quota, 0, ...bySlot.keys());
   return Array.from({ length: last }, (_, i) => {
     const sequence = i + 1;
-    const previous = bySequence.get(sequence - 1);
-    return { sequence, item: bySequence.get(sequence) ?? null, locked: sequence > 1 && !(previous && done(previous)) };
+    const here = bySlot.get(sequence);
+    const previous = bySlot.get(sequence - 1);
+    const sameItem = Boolean(here && previous && here.item === previous.item);
+    return {
+      sequence,
+      item: here?.item ?? null,
+      part: here?.part ?? 1,
+      locked: sequence > 1 && !sameItem && !(previous && done(previous.item)),
+    };
   });
 }
 
@@ -130,7 +152,9 @@ export async function listPreventiveRecords(): Promise<PreventiveRecordItem[]> {
 
 export async function getCorrectiveRecord(id: number): Promise<CorrectiveRecordDetail> {
   const base = await recordBase(id, "corrective");
-  const tickets: CorrectiveItem[] = await listCorrective(eq(correctiveMaintenances.recordId, id));
+  const listed = await listCorrective(eq(correctiveMaintenances.recordId, id));
+  const reports = await reportMetas(listed.map((t) => t.id));
+  const tickets: CorrectiveItem[] = listed.map((t) => ({ ...t, report: reports.get(t.id) ?? null }));
   return { record: { ...base, ...progress(tickets, ticketDone) }, slots: slots(base.quota, tickets, ticketDone) };
 }
 
@@ -188,11 +212,11 @@ export async function ensureRecord(kind: MaintenanceKind, service: ServiceRow): 
 export async function checkAmountsAgainstRecords(serviceId: number, types: readonly ServiceType[], pmCount: number, cmCount: number): Promise<void> {
   if (types.includes("Corrective")) {
     const [{ used }] = await db
-      .select({ used: sql<number>`coalesce(max(${correctiveMaintenances.sequence}), 0)::int` })
+      .select({ used: sql<number>`coalesce(max(${correctiveMaintenances.sequence} + coalesce(${correctiveMaintenances.ticketsUsed}, 1) - 1), 0)::int` })
       .from(correctiveMaintenances)
       .innerJoin(maintenanceRecords, eq(correctiveMaintenances.recordId, maintenanceRecords.id))
       .where(eq(maintenanceRecords.serviceNumberId, serviceId));
-    if (used > cmCount) throw badRequest(`Corrective ${used} is already logged, so the CM amount can't be lower than ${used}`);
+    if (used > cmCount) throw badRequest(`Corrective ${used} is already used, so the CM amount can't be lower than ${used}`);
   }
   if (types.includes("Preventive")) {
     const [{ used }] = await db

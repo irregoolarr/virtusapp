@@ -306,11 +306,11 @@ cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot
 
   | Part | Input |
   |---|---|
-  | Installation | Total Price Install |
+  | Installation | Installation Total Price |
   | Maintenance = PM + CM | **PM Price** + **Amount of PM** (visits) · **CM Price** + **Amount of CM** (tickets) |
   | **Total** | Installation + Maintenance |
 
-  The amounts (1–60) set how many tabs the service's Preventive / Corrective records get. They can't go below what is already in use (a logged ticket, or a visit that is under way or done).
+  Prices are typed as plain numbers and shown with thousand separators (`15.000.000`); they are text boxes, so there are no up/down arrows and the mouse wheel never changes them. The amounts (1–60) set how many tabs the service's Preventive / Corrective records get. They can't go below what is already in use (a logged ticket, or a visit that is under way or done).
 - **What each type does when the service is saved:**
 
   | Ticked | Result |
@@ -330,14 +330,16 @@ Both menus list **one record per Service Number**; there is no New button — re
 General Info | Corrective 1 | Corrective 2 | Corrective 3 | Corrective 4        (Preventive 1 … N on a Preventive record)
 ```
 
-- **General Info** explains where the record comes from: its Service Number (linked), PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes.
+- **General Info** explains where the record comes from: its Service Number (linked), PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes. On a Corrective record it also lists the **finished tickets** (Resolved / Closed) with a **Download** button for each CM report PDF.
 - **Tabs unlock in order:** Corrective *k* can be logged or edited only once Corrective *k-1* is **Resolved or Closed**; Preventive *k* only once Preventive *k-1* is **Completed**. Locked tabs are greyed out, and the API refuses edits and actions on them too. Reopening a ticket locks the tabs after it again until it is resolved.
 - Links (`/corrective/<id>?tab=2`) and the notification bell open the right tab.
 
 ## Corrective Maintenance workflow
 
-- **Logging:** fill an open Corrective tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and save; customer, service and product come from the record. Tickets are deleted from the last one back, so tabs stay in order.
-- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolve** (resolution detail required, optional email to the customer contact) → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target. These actions open inline on the tab.
+- **Logging:** fill an open Corrective tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and press **Log Corrective k**; customer, service and product come from the record. A pop-up then asks **how many CM tickets this problem uses** (1 up to the tickets still available, shown as *Tickets available: N of Q*) and **why** (required). Confirm logs it. Tickets are deleted from the last one back, so tabs stay in order.
+- **One problem, several tickets:** a problem that uses 2 tickets is logged once on Corrective *k* and also fills Corrective *k+1*, which shows the same details read-only (*with Corrective k*). The problem counts as 2 of the CM amount, the CM amount can't go below that, and the tab after the last one it uses opens once it is resolved.
+- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolved** → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target. Close and Reopen open inline on the tab.
+- **Resolved → CM report:** the **Resolved** button at the top of a Corrective tab opens the ticket's **CM report** (`/corrective/<record>/report/<ticket>`), the Laporan Corrective Maintenance template from `src/report/cm-report.html`, pre-filled from the ticket (customer, product, ticket number, dates, priority → severity, root cause, timeline). It saves as a draft while you type. **Confirm** checks that every part is filled in (no empty values or `[…]` template hints; the customer signature date and pictures are optional) and marks what is missing in red. Once complete it generates the **PDF** (A4, cover, contents, BAB 1–7, header and *Halaman X dari Y* footer), stores it, downloads it, and resolves the ticket with the report's root cause and actions as the resolution detail. It can also email the customer contact with the PDF attached. Confirming again later (e.g. after a correction or a reopen) regenerates the PDF. The **CM Report** button on the tab and the General Info table download it. The PDF is generated by the app itself (no browser or external tool needed); pictures must be PNG or JPEG, which the editor ensures on upload.
 - **Category / subcategory and source** (Phone, Email, Portal, WhatsApp, Monitoring Alert, Walk-in) on every ticket; Reports shows incidents by category and the SLA-met rate.
 - **SLA:** target defaults from priority (Critical 4h, High 8h, Medium 24h, Low 72h) and can be changed per ticket. The list and the tab show a live countdown (on track / at risk / breached).
   - A Critical ticket open longer than **Critical Escalation (Minutes)** in **Settings** emails all Super Admins and Service Managers once.

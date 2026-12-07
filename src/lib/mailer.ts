@@ -32,11 +32,18 @@ export async function getSmtpConfig(): Promise<SmtpConfig> {
   };
 }
 
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export async function sendAlertEmail(params: {
   eventId?: number | null;
   recipients: string[];
   subject: string;
   body: string;
+  attachments?: MailAttachment[];
 }): Promise<{
   logId: number;
   deliveryMode: "smtp" | "sandbox_outbox";
@@ -100,6 +107,7 @@ export async function sendAlertEmail(params: {
       subject: params.subject,
       text: params.body,
       html,
+      attachments: params.attachments?.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
     });
 
     const [log] = await db

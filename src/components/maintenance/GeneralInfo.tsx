@@ -2,14 +2,16 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Link2 } from "lucide-react";
+import { Download, FileText, Link2 } from "lucide-react";
 import { Pill } from "@/components/grid/cells";
 import { FieldLabel, inputClass } from "@/components/FormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { correctiveTabs, reportPagePath, reportPdfPath } from "@/components/maintenance/CorrectiveTicketPanel";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+import { isCorrectiveDone } from "@/shared/constants";
 import { serviceTypeSummary } from "@/shared/serviceRules";
-import type { MaintenanceRecordBase } from "@/shared/types";
+import type { CorrectiveItem, MaintenanceRecordBase } from "@/shared/types";
 
 const STATUS_TONE = { Active: "normal", "Expiring Soon": "high", Expired: "critical" } as const;
 
@@ -31,12 +33,15 @@ export function GeneralInfo({
   record,
   used,
   done,
+  tickets = [],
   canWrite,
   onSaved,
 }: {
   record: MaintenanceRecordBase;
   used: number;
   done: number;
+  /** Corrective only: the record's tickets (the finished ones are listed with their CM report). */
+  tickets?: CorrectiveItem[];
   canWrite: boolean;
   onSaved: () => Promise<void> | void;
 }) {
@@ -121,10 +126,12 @@ export function GeneralInfo({
             {record.quota === 1 ? "" : "s"}
           </Row>
           <Row label="Progress">
-            {used} of {record.quota} {corrective ? "logged" : "planned"} · {done} {corrective ? "resolved / closed" : "completed"}
+            {used} of {record.quota} {corrective ? "used" : "planned"} · {done} {corrective ? "resolved / closed" : "completed"}
           </Row>
         </dl>
       </div>
+
+      {corrective && <CompletedCorrective recordId={record.id} tickets={tickets} canWrite={canWrite} />}
 
       <form onSubmit={save} className="space-y-3 border-t border-[#E9ECEF] pt-4">
         <fieldset disabled={!canWrite} className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-3 disabled:opacity-70">
@@ -151,5 +158,82 @@ export function GeneralInfo({
         )}
       </form>
     </div>
+  );
+}
+
+/** Finished Corrective tickets of the record, each with its CM report to download. */
+function CompletedCorrective({ recordId, tickets, canWrite }: { recordId: number; tickets: CorrectiveItem[]; canWrite: boolean }) {
+  const finished = tickets.filter((t) => isCorrectiveDone(t.status)).sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  const th = "px-3 py-2 text-left text-[12px] font-semibold text-[#4B5563] whitespace-nowrap";
+  const td = "px-3 py-2 align-top text-[12.5px] text-[#2B3036]";
+  return (
+    <section className="space-y-2 border-t border-[#E9ECEF] pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-[13.5px] font-semibold text-[#2B3036]">Completed Corrective Maintenance</h3>
+        <span className="text-[12px] text-[#6B7280]">Resolved or closed tickets and their CM report (PDF)</span>
+      </div>
+      {finished.length === 0 ? (
+        <p className="rounded-sm border border-dashed border-[#D9DEE3] px-4 py-3 text-[12.5px] text-[#6B7280]">
+          No corrective ticket is finished yet. Press <strong>Resolved</strong> on a Corrective tab to fill in its CM report.
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-sm border border-[#D9DEE3]">
+          <table className="min-w-full border-collapse">
+            <thead className="bg-[#F6F7F8] border-b border-[#D9DEE3]">
+              <tr>
+                <th className={th}>Corrective</th>
+                <th className={th}>Ticket</th>
+                <th className={th}>Corrective Title</th>
+                <th className={`${th} text-right`}>Tickets Used</th>
+                <th className={th}>Status</th>
+                <th className={th}>Resolved</th>
+                <th className={th}>Engineer</th>
+                <th className={th}>CM Report</th>
+              </tr>
+            </thead>
+            <tbody>
+              {finished.map((t) => {
+                const report = t.report;
+                return (
+                  <tr key={t.id} className="border-b border-[#E9ECEF] last:border-b-0">
+                    <td className={`${td} whitespace-nowrap`}>
+                      <Link href={`/corrective/${recordId}?tab=${t.sequence}`} className="text-[#1668AC] hover:underline">
+                        {correctiveTabs(t.sequence, t.ticketsUsed)}
+                      </Link>
+                    </td>
+                    <td className={`${td} whitespace-nowrap tabular-nums`}>{t.ticketCode}</td>
+                    <td className={`${td} min-w-[180px]`}>{t.title}</td>
+                    <td className={`${td} text-right tabular-nums`}>{Math.max(1, t.ticketsUsed ?? 1)}</td>
+                    <td className={td}>
+                      <Pill tone="done">{t.status}</Pill>
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}>{formatDateTime(t.resolvedAt)}</td>
+                    <td className={`${td} whitespace-nowrap`}>{t.assigneeName ?? "—"}</td>
+                    <td className={`${td} whitespace-nowrap`}>
+                      {report?.confirmedAt ? (
+                        <a
+                          href={reportPdfPath(t.id)}
+                          download
+                          title={`${report.pdfFileName ?? "CM report"}${report.pdfPages ? ` · ${report.pdfPages} pages` : ""}`}
+                          className="inline-flex items-center gap-1.5 rounded-sm bg-[#1668AC] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#0F4F86]"
+                        >
+                          <Download className="w-3.5 h-3.5" /> Download
+                        </a>
+                      ) : canWrite ? (
+                        <Link href={reportPagePath(recordId, t.id)} className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1668AC] hover:underline">
+                          <FileText className="w-3.5 h-3.5" /> Create report
+                        </Link>
+                      ) : (
+                        <span className="text-[#8A94A0]">No report</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
