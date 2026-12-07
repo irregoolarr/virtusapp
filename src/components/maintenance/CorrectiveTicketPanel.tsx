@@ -62,7 +62,7 @@ function initialForm(record: CorrectiveRecordItem, item: CorrectiveItem | null) 
       assigneeId: item.assigneeId ? String(item.assigneeId) : "",
     };
   }
-  const engineer = record.assigneeId ?? record.service.picUserId;
+  const engineer = record.service.picUserId;
   return {
     title: "",
     description: "",
@@ -112,8 +112,10 @@ export function CorrectiveTicketPanel({
   const k = slot.sequence;
   const continuation = Boolean(item && slot.part > 1);
   const done = Boolean(item && isCorrectiveDone(item.status));
+  // Closed is final: the details can be read but no longer changed, reopened or deleted.
+  const closed = item?.status === "Closed";
   const editable = canWrite && !slot.locked;
-  const formEditable = editable && !continuation;
+  const formEditable = editable && !continuation && !closed;
   const used = Math.max(1, item?.ticketsUsed ?? 1);
   const unlimited = record.unlimited;
   // How many tickets a new problem here can use, and the most an existing one can be changed to.
@@ -307,12 +309,12 @@ export function CorrectiveTicketPanel({
                 <Download className="w-4 h-4" /> CM Report
               </a>
             )}
-            {editable && done && (
+            {editable && done && !closed && (
               <Link href={reportPagePath(record.id, item.id)} className={cn(buttonClass, "text-[#1668AC] hover:bg-[#EDF2F6]")}>
                 <FileText className="w-4 h-4" /> {pdfReady ? "Edit Report" : "Create Report"}
               </Link>
             )}
-            {editable && !continuation && (
+            {editable && !continuation && !closed && (
               <TextButton onClick={openUpdate}>
                 <span className="inline-flex items-center gap-1.5">
                   <Ticket className="w-4 h-4" /> Update Ticket
@@ -331,7 +333,7 @@ export function CorrectiveTicketPanel({
                 </span>
               </TextButton>
             )}
-            {editable && done && (
+            {editable && item.status === "Resolved" && (
               <TextButton
                 onClick={() => {
                   setActionText("");
@@ -343,7 +345,7 @@ export function CorrectiveTicketPanel({
                 </span>
               </TextButton>
             )}
-            {editable && isLast && !continuation && can("maintenance:delete") && (
+            {editable && isLast && !continuation && !closed && can("maintenance:delete") && (
               <TextButton tone="danger" onClick={() => void remove()}>
                 <span className="inline-flex items-center gap-1.5">
                   <Trash2 className="w-4 h-4" /> Delete
@@ -402,7 +404,7 @@ export function CorrectiveTicketPanel({
           <p className="text-[12px] text-[#6B7280]">
             {action === "reopen"
               ? `The ticket goes back to Diagnosing with a fresh SLA target${k < record.quota ? ", and the next CM tab locks again until it is resolved" : ""}. Press Resolved again to update the CM report.`
-              : "Close once the customer has confirmed the fix. It can still be reopened later."}
+              : "Close once the customer has confirmed the fix. A closed ticket is final: it can't be changed, reopened or deleted afterwards."}
           </p>
           <div className="flex justify-end gap-1">
             <TextButton onClick={() => setAction(null)}>Cancel</TextButton>
@@ -414,122 +416,158 @@ export function CorrectiveTicketPanel({
       )}
 
       <form onSubmit={submit} className="space-y-4">
+        {closed && (
+          <p className="text-[12.5px] text-[#4B5563]">
+            {item!.ticketCode} is closed{item!.closedAt ? ` (${formatDateTime(item!.closedAt)})` : ""}: its details are kept as they are and can no longer be changed.
+          </p>
+        )}
         <fieldset disabled={!formEditable} className={cn("space-y-4", !formEditable && "opacity-60")}>
-          <FieldLabel label="Corrective Title" required>
-            <input type="text" required value={form.title} onChange={(e) => set("title", e.target.value)} className={inputClass} />
-          </FieldLabel>
-          <FieldLabel label="Symptom & Description" required>
-            <textarea rows={3} required value={form.description} onChange={(e) => set("description", e.target.value)} className={inputClass} />
-          </FieldLabel>
+          {/* Title and symptom on the left; classification and handling in two columns beside them. */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-3">
+            <div className="lg:col-start-1 lg:row-start-1">
+              <FieldLabel label="Corrective Title" required>
+                <input type="text" required value={form.title} onChange={(e) => set("title", e.target.value)} className={inputClass} />
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-1 lg:row-start-2 lg:row-span-3 flex flex-col [&>label]:flex [&>label]:flex-1 [&>label]:flex-col">
+              <FieldLabel label="Symptom & Description" required>
+                <textarea
+                  rows={6}
+                  required
+                  value={form.description}
+                  onChange={(e) => set("description", e.target.value)}
+                  className={cn(inputClass, "flex-1 resize-y")}
+                />
+              </FieldLabel>
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <FieldLabel label="Category" required>
-              <select
-                value={form.category}
-                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value, subcategory: CM_CATEGORIES[e.target.value]?.[0] ?? "General" }))}
-                className={inputClass}
-              >
-                {CM_CATEGORY_NAMES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-            <FieldLabel label="Subcategory" required>
-              <select value={form.subcategory} onChange={(e) => set("subcategory", e.target.value)} className={inputClass}>
-                {(CM_CATEGORIES[form.category] ?? ["General"]).map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-            <FieldLabel label="Source" required>
-              <select value={form.source} onChange={(e) => set("source", e.target.value)} className={inputClass}>
-                {CM_SOURCES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <FieldLabel label="Priority">
-              <select
-                value={form.severity}
-                onChange={(e) => {
-                  const severity = e.target.value;
-                  // A new ticket follows the priority's default SLA until the date is edited by hand.
-                  setForm((f) => ({ ...f, severity, dueDate: !item && !dueTouched ? toLocalInput(defaultSlaDue(severity)) : f.dueDate }));
-                }}
-                className={inputClass}
-              >
-                {SEVERITIES.map((s) => (
-                  <option key={s} value={s}>
-                    {s} ({SLA_HOURS_BY_SEVERITY[s]}h SLA)
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-            <FieldLabel label="Status">
-              {done ? (
-                <input value={form.status} disabled className={`${inputClass} bg-[#F6F7F8]`} />
-              ) : (
-                <select value={form.status} onChange={(e) => set("status", e.target.value)} className={inputClass}>
-                  {WORK_STAGES.map((s) => (
+            <div className="lg:col-start-2 lg:row-start-1">
+              <FieldLabel label="Category" required>
+                <select
+                  value={form.category}
+                  onChange={(e) => setForm((f) => ({ ...f, category: e.target.value, subcategory: CM_CATEGORIES[e.target.value]?.[0] ?? "General" }))}
+                  className={inputClass}
+                >
+                  {CM_CATEGORY_NAMES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-2 lg:row-start-2">
+              <FieldLabel label="Sub Category" required>
+                <select value={form.subcategory} onChange={(e) => set("subcategory", e.target.value)} className={inputClass}>
+                  {(CM_CATEGORIES[form.category] ?? ["General"]).map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
                   ))}
                 </select>
-              )}
-            </FieldLabel>
-            <FieldLabel label="SLA Target">
-              <input
-                type="datetime-local"
-                value={form.dueDate}
-                onChange={(e) => {
-                  setDueTouched(true);
-                  set("dueDate", e.target.value);
-                }}
-                className={inputClass}
-              />
-            </FieldLabel>
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-2 lg:row-start-3">
+              <FieldLabel label="Priority">
+                <select
+                  value={form.severity}
+                  onChange={(e) => {
+                    const severity = e.target.value;
+                    // A new ticket follows the priority's default SLA until the date is edited by hand.
+                    setForm((f) => ({ ...f, severity, dueDate: !item && !dueTouched ? toLocalInput(defaultSlaDue(severity)) : f.dueDate }));
+                  }}
+                  className={inputClass}
+                >
+                  {SEVERITIES.map((s) => (
+                    <option key={s} value={s}>
+                      {s} ({SLA_HOURS_BY_SEVERITY[s]}h SLA)
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-2 lg:row-start-4">
+              <FieldLabel label="SLA Target">
+                <input
+                  type="datetime-local"
+                  value={form.dueDate}
+                  onChange={(e) => {
+                    setDueTouched(true);
+                    set("dueDate", e.target.value);
+                  }}
+                  className={inputClass}
+                />
+              </FieldLabel>
+            </div>
+
+            <div className="lg:col-start-3 lg:row-start-1">
+              <FieldLabel label="Status">
+                {done ? (
+                  <input value={form.status} disabled className={`${inputClass} bg-[#F6F7F8]`} />
+                ) : (
+                  <select value={form.status} onChange={(e) => set("status", e.target.value)} className={inputClass}>
+                    {WORK_STAGES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-3 lg:row-start-2">
+              <FieldLabel label="Assigned Engineer">
+                <select value={form.assigneeId} onChange={(e) => set("assigneeId", e.target.value)} className={inputClass}>
+                  <option value="">— Unassigned —</option>
+                  {(lookups?.users ?? []).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-3 lg:row-start-3">
+              <FieldLabel label="Source" required>
+                <select value={form.source} onChange={(e) => set("source", e.target.value)} className={inputClass}>
+                  {CM_SOURCES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
+            <div className="lg:col-start-3 lg:row-start-4">
+              <FieldLabel label="Escalation Partner">
+                <select value={form.partnerId} onChange={(e) => set("partnerId", e.target.value)} className={inputClass}>
+                  <option value="">— None —</option>
+                  {(lookups?.partners ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </FieldLabel>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FieldLabel label="Escalation Partner">
-              <select value={form.partnerId} onChange={(e) => set("partnerId", e.target.value)} className={inputClass}>
-                <option value="">— None —</option>
-                {(lookups?.partners ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-            <FieldLabel label="Assigned Engineer">
-              <select value={form.assigneeId} onChange={(e) => set("assigneeId", e.target.value)} className={inputClass}>
-                <option value="">— Unassigned —</option>
-                {(lookups?.users ?? []).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-              </select>
-            </FieldLabel>
-          </div>
           <FieldLabel label="Root Cause Analysis">
-            <textarea rows={2} value={form.rootCause} onChange={(e) => set("rootCause", e.target.value)} className={inputClass} placeholder="Hardware fault, ISP degradation, config drift..." />
+            <textarea rows={5} value={form.rootCause} onChange={(e) => set("rootCause", e.target.value)} className={inputClass} placeholder="Hardware fault, ISP degradation, config drift..." />
           </FieldLabel>
-          {done && (
-            <FieldLabel label="Resolution Detail" required>
-              <textarea rows={3} required value={form.resolutionDetail} onChange={(e) => set("resolutionDetail", e.target.value)} className={inputClass} />
-            </FieldLabel>
-          )}
+          <FieldLabel label="Resolution Detail" required={done}>
+            {done ? (
+              <textarea rows={9} required value={form.resolutionDetail} onChange={(e) => set("resolutionDetail", e.target.value)} className={inputClass} />
+            ) : (
+              <textarea
+                rows={9}
+                disabled
+                value=""
+                placeholder="Filled in from the CM report when the ticket is resolved (press Resolved)."
+                className={cn(inputClass, "bg-[#F6F7F8]")}
+              />
+            )}
+          </FieldLabel>
         </fieldset>
 
         {formEditable && (

@@ -1,5 +1,6 @@
 export const PERMISSIONS = [
   { key: "dashboard:read", module: "Dashboard", label: "View executive dashboard" },
+  { key: "dashboard:all_targets", module: "Dashboard", label: "See every product's targets (others see their assigned products)" },
   { key: "maintenance:read", module: "Maintenance", label: "View corrective & preventive tickets" },
   { key: "maintenance:write", module: "Maintenance", label: "Create & update maintenance tickets" },
   { key: "maintenance:delete", module: "Maintenance", label: "Delete maintenance tickets" },
@@ -55,6 +56,7 @@ export const DEFAULT_ROLE_DEFINITIONS: Array<{
     isSystem: true,
     permissions: [
       "dashboard:read",
+      "dashboard:all_targets",
       "maintenance:read",
       "maintenance:write",
       "maintenance:delete",

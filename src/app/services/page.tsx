@@ -14,7 +14,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { CM_OPTIONS, MAINTENANCE_MAX_SLOTS, SERVICE_STATUSES, SLA_TIERS, isUnlimitedCm, type ServiceType } from "@/shared/constants";
+import { CM_OPTIONS, MAINTENANCE_MAX_SLOTS, RECOG_STATUSES, SERVICE_STATUSES, SLA_TIERS, isUnlimitedCm, type ServiceType } from "@/shared/constants";
 import { choiceFromTypes, servicePrice, serviceStatus, serviceTypeSummary, typeChoiceProblem, typesFromChoice } from "@/shared/serviceRules";
 import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
 import { useOpenFromLink } from "@/components/useOpenFromLink";
@@ -47,6 +47,11 @@ const emptyForm = {
   customerId: "",
   partnerId: "",
   productId: "",
+  solutionId: "",
+  solutionCategoryId: "",
+  // Revenue recognition, set by hand: Recog needs the date it was recognized.
+  recogStatus: "Not Recog",
+  recogDate: "",
   picUserId: "",
   notes: "",
 };
@@ -85,6 +90,7 @@ export default function ServicesPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [recogFilter, setRecogFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [onlyMine, setOnlyMine] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -126,13 +132,14 @@ export default function ServicesPage() {
       if (onlyMine && user && s.picUserId !== user.id) return false;
       if (statusFilter !== "ALL" && statusOf(s) !== statusFilter) return false;
       if (typeFilter !== "ALL" && !s.serviceTypes.includes(typeFilter as ServiceType)) return false;
+      if (recogFilter !== "ALL" && s.recogStatus !== recogFilter) return false;
       if (!q) return true;
-      return [s.serviceNumber, s.pid, s.title, s.customerName, s.partnerName, s.productName, s.picName, s.slaTier, serviceTypeSummary(s.serviceTypes)]
+      return [s.serviceNumber, s.pid, s.title, s.customerName, s.partnerName, s.productName, s.solutionName, s.solutionCategoryName, s.picName, s.slaTier, s.recogStatus, serviceTypeSummary(s.serviceTypes)]
         .join(" ")
         .toLowerCase()
         .includes(q);
     });
-  }, [items, onlyMine, user, statusFilter, typeFilter, search, statusOf]);
+  }, [items, onlyMine, user, statusFilter, typeFilter, recogFilter, search, statusOf]);
 
   const openCreate = () => {
     setEditing(null);
@@ -167,6 +174,10 @@ export default function ServicesPage() {
       customerId: String(row.customerId),
       partnerId: row.partnerId ? String(row.partnerId) : "",
       productId: row.productId ? String(row.productId) : "",
+      solutionId: row.solutionId ? String(row.solutionId) : "",
+      solutionCategoryId: row.solutionCategoryId ? String(row.solutionCategoryId) : "",
+      recogStatus: row.recogStatus,
+      recogDate: row.recogDate ? toDateInput(row.recogDate) : "",
       picUserId: row.picUserId ? String(row.picUserId) : "",
       notes: row.notes ?? "",
     });
@@ -210,6 +221,10 @@ export default function ServicesPage() {
         customerId: Number(form.customerId),
         partnerId: form.partnerId ? Number(form.partnerId) : null,
         productId: form.productId ? Number(form.productId) : null,
+        solutionId: form.solutionId ? Number(form.solutionId) : null,
+        solutionCategoryId: form.solutionId && form.solutionCategoryId ? Number(form.solutionCategoryId) : null,
+        recogStatus: form.recogStatus,
+        recogDate: form.recogStatus === "Recog" ? form.recogDate : null,
         picUserId: form.picUserId ? Number(form.picUserId) : null,
         notes: form.notes || null,
       };
@@ -296,13 +311,33 @@ export default function ServicesPage() {
         );
       },
     },
-    { key: "productName", header: "Product & Solution", width: 170 },
+    { key: "productName", header: "Product", width: 170 },
+    {
+      key: "solutionName",
+      header: "Solution",
+      width: 190,
+      value: (r) => [r.solutionName, r.solutionCategoryName].filter(Boolean).join(" · "),
+    },
+    {
+      key: "recogStatus",
+      header: "Recog",
+      width: 110,
+      render: (r) => <Pill tone={r.recogStatus === "Recog" ? "done" : "low"}>{r.recogStatus}</Pill>,
+    },
+    {
+      key: "recogDate",
+      header: "Recog Date",
+      width: 120,
+      value: (r) => (r.recogDate ? toDateInput(r.recogDate) : ""),
+      render: (r) => (r.recogDate ? formatDate(r.recogDate) : "—"),
+    },
     { key: "slaTier", header: "SLA Tier", width: 120 },
     { key: "cmOption", header: "CM Option", width: 130 },
     { key: "picName", header: "Assigned PIC", width: 150 },
   ];
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const solutionCategories = (lookups?.solutions ?? []).find((s) => String(s.id) === form.solutionId)?.categories ?? [];
 
   return (
     <AppShell>
@@ -344,6 +379,12 @@ export default function ServicesPage() {
                 onChange={setStatusFilter}
                 options={["ALL", ...SERVICE_STATUSES].map((s) => ({ value: s, label: s === "ALL" ? "All statuses" : s }))}
               />
+              <GridSelect
+                label="Recog"
+                value={recogFilter}
+                onChange={setRecogFilter}
+                options={["ALL", ...RECOG_STATUSES].map((s) => ({ value: s, label: s === "ALL" ? "Recog & Not Recog" : s }))}
+              />
             </>
           }
           detail={(r) => {
@@ -355,7 +396,9 @@ export default function ServicesPage() {
                   ["Partner", r.partnerName],
                   ["PID", r.pid],
                   ["Service Type", serviceTypeSummary(r.serviceTypes)],
-                  ["Product & Solution", r.productName],
+                  ["Product", r.productName],
+                  ["Solution", [r.solutionName, r.solutionCategoryName].filter(Boolean).join(" · ")],
+                  ["Recog", r.recogStatus === "Recog" && r.recogDate ? `Recog · ${formatDate(r.recogDate)}` : "Not Recog"],
                   ["SLA Tier", r.slaTier],
                   ...(r.serviceTypes.includes("Corrective") ? ([["CM Option", r.cmOption]] as Array<[string, string]>) : []),
                   [
@@ -629,12 +672,82 @@ export default function ServicesPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FieldLabel label="Product / Solution">
+            <FieldLabel label="Solution">
+              <select
+                value={form.solutionId}
+                onChange={(e) => setForm((f) => ({ ...f, solutionId: e.target.value, solutionCategoryId: "" }))}
+                className={inputClass}
+              >
+                <option value="">— Select —</option>
+                {(lookups?.solutions ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.status !== "Active" ? ` (${s.status})` : ""}
+                  </option>
+                ))}
+              </select>
+            </FieldLabel>
+            <FieldLabel label="Category">
+              <select
+                value={form.solutionCategoryId}
+                disabled={!form.solutionId || solutionCategories.length === 0}
+                onChange={(e) => set("solutionCategoryId", e.target.value)}
+                className={inputClass}
+              >
+                <option value="">{form.solutionId && solutionCategories.length === 0 ? "— No categories —" : "— Select —"}</option>
+                {solutionCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </FieldLabel>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FieldLabel label="Recog">
+              <select
+                value={form.recogStatus}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    recogStatus: e.target.value,
+                    recogDate: e.target.value === "Recog" ? f.recogDate || toDateInput(new Date()) : "",
+                  }))
+                }
+                className={inputClass}
+              >
+                {RECOG_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </FieldLabel>
+            <FieldLabel label="Recog Date" required={form.recogStatus === "Recog"}>
+              <input
+                type="date"
+                required={form.recogStatus === "Recog"}
+                disabled={form.recogStatus !== "Recog"}
+                value={form.recogDate}
+                onChange={(e) => set("recogDate", e.target.value)}
+                className={inputClass}
+              />
+            </FieldLabel>
+          </div>
+          <p className="-mt-2 text-[12px] text-[#6B7280]">
+            Recog: the revenue is recognized. Its prices count on the Dashboard and toward the product&apos;s target for the period holding the Recog
+            Date (Installation → Products, Maintenance → Services).
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FieldLabel label="Product">
               <select value={form.productId} onChange={(e) => set("productId", e.target.value)} className={inputClass}>
                 <option value="">— Select —</option>
                 {(lookups?.products ?? []).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
+                    {p.status !== "Active" ? ` (${p.status})` : ""}
                   </option>
                 ))}
               </select>

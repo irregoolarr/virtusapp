@@ -79,7 +79,7 @@ export function CmReportEditor() {
 
   /** Where the editor starts: the saved draft, or the template with what the ticket already knows. */
   const start = useMemo<CmReportData | null>(
-    () => (info ? info.data ?? { fields: info.prefill.fields, images: {}, tables: info.prefill.tables } : null),
+    () => (info ? info.data ?? { fields: info.prefill.fields, images: info.prefill.images, tables: info.prefill.tables } : null),
     [info]
   );
 

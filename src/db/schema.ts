@@ -62,6 +62,8 @@ export const users = pgTable("users", {
   roleId: integer("role_id")
     .notNull()
     .references(() => roles.id),
+  /** Team Assigned (Team page → Teams). */
+  teamId: integer("team_id").references(() => teams.id, { onDelete: "set null" }),
   lastLoginAt: timestamp("last_login_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -114,21 +116,89 @@ export const businessPartners = pgTable("business_partners", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+/** Teams users are assigned to (Team page → Teams). */
+export const teams = pgTable("teams", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 100 }).notNull().unique(),
+  description: text("description").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/** Products (Products & Solutions → Products): the master list Service Numbers and targets point at. */
 export const products = pgTable("products", {
   id: serial("id").primaryKey(),
+  /** SKU / License. */
   sku: varchar("sku", { length: 48 }).notNull().unique(),
   name: varchar("name", { length: 160 }).notNull(),
-  category: varchar("category", { length: 80 }).notNull(),
-  vendorName: varchar("vendor_name", { length: 120 }).notNull(),
-  partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
-  description: text("description").notNull(),
-  slaTargetHours: integer("sla_target_hours").notNull().default(4),
-  pricingModel: varchar("pricing_model", { length: 80 }).notNull().default("Monthly Managed"),
-  unitPriceIdr: rupiah("unit_price_idr"),
+  description: text("description").notNull().default(""),
+  /** Active | Not Active */
   status: varchar("status", { length: 32 }).notNull().default("Active"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/** Solutions (Products & Solutions → Solutions), each with its categories. */
+export const solutions = pgTable("solutions", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 160 }).notNull().unique(),
+  description: text("description").notNull().default(""),
+  /** Active | EOL (End of Life) | EOS (End of Support) */
+  status: varchar("status", { length: 16 }).notNull().default("Active"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const solutionCategories = pgTable(
+  "solution_categories",
+  {
+    id: serial("id").primaryKey(),
+    solutionId: integer("solution_id")
+      .notNull()
+      .references(() => solutions.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 120 }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("solution_categories_solution_name_idx").on(t.solutionId, t.name)]
+);
+
+/**
+ * Target of the year for a product (Products & Solutions → Targets): Rupiah for Products (Installation)
+ * and Services (Maintenance), reached by Recog Service Numbers of that product within the period.
+ */
+export const productTargets = pgTable(
+  "product_targets",
+  {
+    id: serial("id").primaryKey(),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    year: integer("year").notNull(),
+    startDate: timestamp("start_date").notNull(),
+    endDate: timestamp("end_date").notNull(),
+    targetProductsIdr: rupiah("target_products_idr"),
+    targetServicesIdr: rupiah("target_services_idr"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("product_targets_product_year_idx").on(t.productId, t.year)]
+);
+
+/** Product Assigned: the products a user is responsible for (their Dashboard targets). */
+export const userProducts = pgTable(
+  "user_products",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("user_products_user_product_idx").on(t.userId, t.productId)]
+);
 
 export const serviceNumbers = pgTable("service_numbers", {
   id: serial("id").primaryKey(),
@@ -167,7 +237,12 @@ export const serviceNumbers = pgTable("service_numbers", {
     .references(() => customers.id, { onDelete: "cascade" }),
   partnerId: integer("partner_id").references(() => businessPartners.id, { onDelete: "set null" }),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
+  solutionId: integer("solution_id").references(() => solutions.id, { onDelete: "set null" }),
+  solutionCategoryId: integer("solution_category_id").references(() => solutionCategories.id, { onDelete: "set null" }),
   picUserId: integer("pic_user_id").references(() => users.id, { onDelete: "set null" }),
+  /** Revenue recognition, set by hand: Recog (from recogDate) or Not Recog. */
+  recogStatus: varchar("recog_status", { length: 16 }).notNull().default("Not Recog"),
+  recogDate: timestamp("recog_date"),
   notes: text("notes"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -187,9 +262,6 @@ export const maintenanceRecords = pgTable(
     serviceNumberId: integer("service_number_id")
       .notNull()
       .references(() => serviceNumbers.id, { onDelete: "cascade" }),
-    /** Default engineer for new tickets / visits. */
-    assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
-    notes: text("notes"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

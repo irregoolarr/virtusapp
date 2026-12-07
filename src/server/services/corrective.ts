@@ -90,6 +90,11 @@ function requireResolution(status: string | undefined, detail: string | null | u
 const lastTab = sql<number>`${correctiveMaintenances.sequence} + coalesce(${correctiveMaintenances.ticketsUsed}, 1) - 1`;
 
 /** The ticket filling tab `sequence` on a record (its own tab, or a later one it also uses), if any. */
+/** A closed ticket is final: no edits, ticket-count changes, reopening, deleting or report changes. */
+export function assertNotClosed(ticket: { status: string; ticketCode: string }, what = "changed"): void {
+  if (ticket.status === "Closed") throw badRequest(`${ticket.ticketCode} is closed, so it can't be ${what}`);
+}
+
 async function ticketCovering(recordId: number, sequence: number) {
   const [row] = await db
     .select()
@@ -198,7 +203,8 @@ export async function createCorrective(d: CreateInput, actorId: number) {
       partnerId: d.partnerId !== undefined ? d.partnerId : service.partnerId,
       serviceNumberId: service.id,
       productId: service.productId,
-      assigneeId: d.assigneeId ?? record.assigneeId ?? service.picUserId ?? actorId,
+      // Engineer: the one chosen, else the service's PIC.
+      assigneeId: d.assigneeId ?? service.picUserId ?? actorId,
       recordId: record.id,
       sequence: d.sequence,
       ticketsUsed: d.ticketsUsed,
@@ -237,6 +243,7 @@ export async function createCorrective(d: CreateInput, actorId: number) {
 
 export async function updateCorrective(id: number, d: UpdateInput, actorId: number) {
   const before = await getTicket(id);
+  assertNotClosed(before);
   await assertUnlocked(before.recordId, before.sequence);
   requireResolution(d.status, d.resolutionDetail ?? before.resolutionDetail);
   if (d.category !== undefined || d.subcategory !== undefined) {
@@ -280,6 +287,7 @@ export async function updateCorrective(id: number, d: UpdateInput, actorId: numb
  */
 export async function updateTicketsUsed(id: number, d: z.output<typeof correctiveTicketsSchema>, actorId: number) {
   const before = await getTicket(id);
+  assertNotClosed(before);
   if (!before.recordId || !before.sequence) throw badRequest(`${before.ticketCode} is not on a Corrective record`);
   await assertUnlocked(before.recordId, before.sequence);
   const was = Math.max(1, before.ticketsUsed ?? 1);
@@ -375,6 +383,7 @@ async function recordChanges(before: CorrectiveRow, after: CorrectiveRow, actorI
 /** Moves the record to the Recycle Bin (restorable for RECYCLE_BIN_DAYS). */
 export async function deleteCorrective(id: number, actorId: number | null = null): Promise<void> {
   const ticket = await getTicket(id);
+  assertNotClosed(ticket, "deleted");
   if (ticket.recordId && ticket.sequence) {
     // Tabs stay in order: tickets are removed from the last one back.
     const [later] = await db
@@ -477,8 +486,9 @@ export async function closeCorrective(id: number, d: z.output<typeof closeSchema
 
 export async function reopenCorrective(id: number, d: z.output<typeof reopenSchema>, actorId: number) {
   const before = await getTicket(id);
+  assertNotClosed(before, "reopened");
   await assertUnlocked(before.recordId, before.sequence);
-  if (!isCorrectiveDone(before.status)) throw badRequest(`${before.ticketCode} is not resolved or closed`);
+  if (before.status !== "Resolved") throw badRequest(`${before.ticketCode} is not resolved`);
   const now = new Date();
   const [after] = await db
     .update(correctiveMaintenances)

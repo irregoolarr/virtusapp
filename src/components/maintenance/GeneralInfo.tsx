@@ -1,12 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
-import { Download, FileText, Info } from "lucide-react";
+import { Download, FileText, Link2 } from "lucide-react";
 import { Pill } from "@/components/grid/cells";
-import { FieldLabel, inputClass } from "@/components/FormFields";
-import { useAuth } from "@/components/AuthProvider";
-import { useToast } from "@/components/ToastProvider";
 import { correctiveTabs, reportPagePath, reportPdfPath } from "@/components/maintenance/CorrectiveTicketPanel";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 import { isCorrectiveDone } from "@/shared/constants";
@@ -25,9 +22,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 /**
- * General Info tab of a Corrective / Preventive record: where it comes from (its Service Number and
- * what it is linked to), progress, and the two things that belong to the record itself (default
- * engineer, notes).
+ * General Info tab of a Corrective / Preventive record: where it comes from (its Service Number, which
+ * opens for editing, and what it is linked to) and progress.
  */
 export function GeneralInfo({
   record,
@@ -35,7 +31,6 @@ export function GeneralInfo({
   done,
   tickets = [],
   canWrite,
-  onSaved,
   onOpenTab,
 }: {
   record: MaintenanceRecordBase;
@@ -44,16 +39,9 @@ export function GeneralInfo({
   /** Corrective only: the record's tickets (the finished ones are listed with their CM report). */
   tickets?: CorrectiveItem[];
   canWrite: boolean;
-  onSaved: () => Promise<void> | void;
   /** Switch to the tab of a ticket (Completed Corrective Maintenance). */
   onOpenTab?: (sequence: number) => void;
 }) {
-  const { lookups } = useAuth();
-  const { notify } = useToast();
-  const [assigneeId, setAssigneeId] = useState(record.assigneeId ? String(record.assigneeId) : "");
-  const [notes, setNotes] = useState(record.notes ?? "");
-  const [saving, setSaving] = useState(false);
-
   const s = record.service;
   const corrective = record.kind === "corrective";
   const noun = corrective ? "Corrective" : "Preventive";
@@ -62,34 +50,17 @@ export function GeneralInfo({
   const unit = corrective ? "ticket" : "visit";
   const amountLabel = corrective ? "CM Amount" : "PM Amount";
 
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/maintenance/${record.kind}/records/${record.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assigneeId: assigneeId ? Number(assigneeId) : null, notes: notes || null }),
-      });
-      if (!res.ok) {
-        notify((await res.json().catch(() => ({}))).error || "Failed to save", "error");
-        return;
-      }
-      notify(`${record.recordCode} updated`);
-      await onSaved();
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div className="flex items-start gap-2.5 rounded-sm border border-[#BFD7EA] bg-[#EEF5FB] px-4 py-3 text-[13px] text-[#1F3B57]">
-        <Info className="w-4 h-4 mt-0.5 shrink-0 text-[#1668AC]" />
+        <Link2 className="w-4 h-4 mt-0.5 shrink-0 text-[#1668AC]" />
         <div className="space-y-1">
           <p>
-            <strong>{record.recordCode}</strong> belongs to Service Number <strong>{s.serviceNumber}</strong>. It was created automatically
-            when <em>Maintenance → {noun}</em> was ticked on that service.
+            <strong>{record.recordCode}</strong> belongs to Service Number{" "}
+            <Link href={`/services?open=${s.id}`} className="font-semibold text-[#1668AC] underline underline-offset-2">
+              {s.serviceNumber}
+            </Link>
+            . It was created automatically when <em>Maintenance → {noun}</em> was ticked on that service.
           </p>
           <p>
             Customer, partner, product and the number of {tabNoun} tabs ({amountLabel}: {record.unlimited ? "Unlimited" : record.quota}) come
@@ -101,7 +72,11 @@ export function GeneralInfo({
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-10">
         <dl>
           <Row label="Record">{record.recordCode}</Row>
-          <Row label="Service Number">{s.serviceNumber}</Row>
+          <Row label="Service Number">
+            <Link href={`/services?open=${s.id}`} className="text-[#1668AC] hover:underline">
+              {s.serviceNumber}
+            </Link>
+          </Row>
           <Row label="PID">{s.pid}</Row>
           <Row label="Service Name">{s.title}</Row>
           <Row label="Customer">{s.customerName}</Row>
@@ -139,30 +114,6 @@ export function GeneralInfo({
 
       {corrective && <CompletedCorrective recordId={record.id} tickets={tickets} canWrite={canWrite} onOpenTab={onOpenTab} />}
 
-      <form onSubmit={save} className="space-y-3 border-t border-[#E9ECEF] pt-4">
-        <fieldset disabled={!canWrite} className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-3 disabled:opacity-70">
-          <FieldLabel label={`Default Engineer (new ${unit}s)`}>
-            <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className={inputClass}>
-              <option value="">— Unassigned —</option>
-              {(lookups?.users ?? []).map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </FieldLabel>
-          <FieldLabel label={`General ${noun} Maintenance Notes`}>
-            <textarea rows={3} maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} placeholder="Access arrangements, escalation contacts, scope remarks…" />
-          </FieldLabel>
-        </fieldset>
-        {canWrite && (
-          <div className="flex justify-end">
-            <button type="submit" disabled={saving} className="px-4 py-2 rounded-sm bg-[#1668AC] hover:bg-[#0F4F86] text-white text-[13px] font-medium disabled:opacity-45">
-              {saving ? "Saving..." : "Save General Info"}
-            </button>
-          </div>
-        )}
-      </form>
     </div>
   );
 }

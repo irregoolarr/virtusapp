@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, lte, ne, type SQL } from "drizzle-orm";
-import { businessPartners, customers, db, products, serviceNumbers, users } from "@/db";
+import { businessPartners, customers, db, products, serviceNumbers, solutionCategories, solutions, users } from "@/db";
 import { ApiError, badRequest, definedFields, notFound, serialize } from "@/server/http";
-import { isUnlimitedCm, type ServiceStatus, type ServiceType } from "@/shared/constants";
+import { isUnlimitedCm, type RecogStatus, type ServiceStatus, type ServiceType } from "@/shared/constants";
 import { serviceCreateSchema } from "@/shared/schemas";
 import { expiringHorizon, normalizeServiceTypes, servicePrice, serviceStatus } from "@/shared/serviceRules";
 import type { ServiceItem, ServiceSaveResponse } from "@/shared/types";
@@ -56,6 +56,26 @@ function checkPeriod(start: Date, end: Date): void {
   if (end.getTime() < start.getTime()) throw badRequest("End Date must be on or after the Start Date");
 }
 
+/** Recog needs the date the revenue was recognized; Not Recog has none. */
+function recognition(status: RecogStatus, date: string | Date | null | undefined): { recogStatus: RecogStatus; recogDate: Date | null } {
+  if (status !== "Recog") return { recogStatus: "Not Recog", recogDate: null };
+  const when = date instanceof Date ? date : parseDateOrNull(date ?? "");
+  if (!when) throw badRequest("Enter the Recog Date: when the revenue was recognized");
+  return { recogStatus: "Recog", recogDate: when };
+}
+
+/** A category has to belong to the chosen solution. */
+async function checkSolution(solutionId: number | null | undefined, categoryId: number | null | undefined): Promise<void> {
+  if (!categoryId) return;
+  if (!solutionId) throw badRequest("Choose the solution the category belongs to");
+  const [category] = await db
+    .select({ solutionId: solutionCategories.solutionId })
+    .from(solutionCategories)
+    .where(eq(solutionCategories.id, categoryId))
+    .limit(1);
+  if (!category || category.solutionId !== solutionId) throw badRequest("That category is not part of the chosen solution");
+}
+
 /** Turns the database's unique-number violation (two saves racing each other) into the same friendly 409. */
 function duplicateNumber(err: unknown, serviceNumber: string): unknown {
   const e = err as { code?: string; cause?: { code?: string } };
@@ -83,6 +103,8 @@ export async function listServiceNumbers(): Promise<ServiceItem[]> {
       customerEmail: customers.contactEmail,
       partnerName: businessPartners.name,
       productName: products.name,
+      solutionName: solutions.name,
+      solutionCategoryName: solutionCategories.name,
       picName: users.name,
       picAvatarColor: users.avatarColor,
     })
@@ -90,6 +112,8 @@ export async function listServiceNumbers(): Promise<ServiceItem[]> {
     .leftJoin(customers, eq(serviceNumbers.customerId, customers.id))
     .leftJoin(businessPartners, eq(serviceNumbers.partnerId, businessPartners.id))
     .leftJoin(products, eq(serviceNumbers.productId, products.id))
+    .leftJoin(solutions, eq(serviceNumbers.solutionId, solutions.id))
+    .leftJoin(solutionCategories, eq(serviceNumbers.solutionCategoryId, solutionCategories.id))
     .leftJoin(users, eq(serviceNumbers.picUserId, users.id))
     .orderBy(desc(serviceNumbers.createdAt));
   return rows.map(({ item, ...refs }) => serialize({ ...present(item), ...refs }));
@@ -103,6 +127,8 @@ export async function createServiceNumber(d: CreateInput, actorId: number): Prom
   await ensureNumberFree(number);
   const types = normalizeServiceTypes(d.serviceTypes);
   const price = priceBreakdown(types, d, isUnlimitedCm(d.cmOption));
+  const recog = recognition(d.recogStatus, d.recogDate);
+  await checkSolution(d.solutionId, d.solutionCategoryId);
 
   const [created] = await db
     .insert(serviceNumbers)
@@ -120,6 +146,9 @@ export async function createServiceNumber(d: CreateInput, actorId: number): Prom
       customerId: d.customerId,
       partnerId: d.partnerId ?? null,
       productId: d.productId ?? null,
+      solutionId: d.solutionId ?? null,
+      solutionCategoryId: d.solutionCategoryId ?? null,
+      ...recog,
       picUserId: d.picUserId ?? actorId,
       notes: d.notes ?? null,
     })
@@ -157,6 +186,15 @@ export async function updateServiceNumber(id: number, d: Partial<CreateInput>, a
     cmUnlimited
   );
   await checkAmountsAgainstRecords(id, effectiveTypes, price.pmCount, price.cmCount, cmUnlimited);
+  const recog =
+    d.recogStatus !== undefined || d.recogDate !== undefined
+      ? recognition(d.recogStatus ?? (before.recogStatus as RecogStatus), d.recogDate !== undefined ? d.recogDate : before.recogDate)
+      : null;
+  // A new solution drops the old one's category unless a category comes with it.
+  const solutionId = d.solutionId !== undefined ? d.solutionId : before.solutionId;
+  const categoryId =
+    d.solutionCategoryId !== undefined ? d.solutionCategoryId : d.solutionId !== undefined && d.solutionId !== before.solutionId ? null : before.solutionCategoryId;
+  await checkSolution(solutionId, categoryId);
 
   const patch = {
     updatedAt: new Date(),
@@ -164,6 +202,9 @@ export async function updateServiceNumber(id: number, d: Partial<CreateInput>, a
     ...(number !== undefined && { serviceNumber: number }),
     ...(d.pid !== undefined && { pid: d.pid?.trim() || null }),
     ...(types !== undefined && { serviceTypes: types }),
+    ...(recog ?? {}),
+    solutionId: solutionId ?? null,
+    solutionCategoryId: categoryId ?? null,
     ...price,
     startDate: start,
     endDate: end,

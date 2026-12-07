@@ -20,7 +20,7 @@ import {
 import { isCorrectiveDone } from "@/shared/constants";
 import type { CmReportMeta, CmReportPrefill, CmReportResponse } from "@/shared/types";
 import { logActivity, notifyByEmail } from "./activities";
-import { assertUnlocked, resolveCorrective, tabLabel } from "./corrective";
+import { assertNotClosed, assertUnlocked, resolveCorrective, tabLabel } from "./corrective";
 
 const MAX_REPORT_CHARS = 40_000_000;
 const confirmer = alias(users, "report_confirmer");
@@ -98,8 +98,25 @@ const WIB_OFFSET = 7 * 3_600_000;
 const wib = (d: Date) => new Date(d.getTime() + WIB_OFFSET).toISOString();
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+let virtusLogoUrl: string | null = null;
+
+/** PT Virtus Technology Indonesia's logo (public/images/virtus-logo-full.png) as a data URL. */
+export async function virtusLogo(): Promise<string> {
+  if (!virtusLogoUrl) {
+    const png = await readFile(path.join(process.cwd(), "public", "images", "virtus-logo-full.png"));
+    virtusLogoUrl = `data:image/png;base64,${png.toString("base64")}`;
+  }
+  return virtusLogoUrl;
+}
+
+/** The report is written by Virtus: its logo goes in the vendor logo slot unless one was put there. */
+async function withVirtusLogo(data: CmReportData): Promise<CmReportData> {
+  if (data.images?.logoVendor) return data;
+  return { ...data, images: { ...(data.images ?? {}), logoVendor: await virtusLogo() } };
+}
+
 /** Start a new report with what the ticket already knows; the rest keeps the template's hints. */
-export function buildPrefill(ctx: Context, now = new Date()): CmReportPrefill {
+export function buildPrefill(ctx: Context, now = new Date()): Omit<CmReportPrefill, "images"> {
   const t = ctx.ticket;
   const reported = wib(t.reportedAt ?? t.createdAt);
   const today = wib(now).slice(0, 10);
@@ -178,11 +195,12 @@ export async function getCmReport(ticketId: number, user: AuthenticatedUser): Pr
       ticketsUsed: Math.max(1, t.ticketsUsed ?? 1),
       customerEmail: ctx.customerEmail,
     },
-    editable: hasPermission(user.permissions, "maintenance:write") && !locked,
+    // A closed ticket's report can still be read and downloaded, but no longer changed.
+    editable: hasPermission(user.permissions, "maintenance:write") && !locked && t.status !== "Closed",
     locked,
-    data: row?.data ?? null,
+    data: row?.data ? await withVirtusLogo(row.data) : null,
     meta: row ? toMeta(row) : null,
-    prefill: buildPrefill(ctx),
+    prefill: { ...buildPrefill(ctx), images: { logoVendor: await virtusLogo() } },
   };
 }
 
@@ -194,6 +212,7 @@ function checkSize(data: CmReportData): void {
 
 async function editableContext(ticketId: number) {
   const ctx = await ticketContext(ticketId);
+  assertNotClosed(ctx.ticket);
   await assertUnlocked(ctx.ticket.recordId, ctx.ticket.sequence);
   return ctx;
 }
@@ -218,7 +237,7 @@ export async function saveCmReportDraft(ticketId: number, data: CmReportData): P
  */
 export async function confirmCmReport(ticketId: number, input: { data: CmReportData; notifyCustomer: boolean }, actor: AuthenticatedUser) {
   const ctx = await editableContext(ticketId);
-  const { data } = input;
+  const data = await withVirtusLogo(input.data);
   checkSize(data);
   const problems = cmReportProblems(data);
   if (problems.length) {

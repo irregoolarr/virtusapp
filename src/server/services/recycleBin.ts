@@ -30,6 +30,7 @@ export const BIN_MODULES = {
   partner: { table: "business_partners", label: "Business Partner", permission: "customers:delete" },
   service: { table: "service_numbers", label: "Service Number", permission: "services:delete" },
   product: { table: "products", label: "Product", permission: "products:delete" },
+  solution: { table: "solutions", label: "Solution", permission: "products:delete" },
   event: { table: "events", label: "Event", permission: "events:delete" },
 } as const satisfies Record<string, { table: string; label: string; permission: PermissionKey }>;
 export type BinModule = keyof typeof BIN_MODULES;
@@ -47,6 +48,10 @@ const TABLES: Record<string, { one: string; many: string; code?: string; title?:
   maintenance_records: { one: "maintenance record", many: "maintenance records", code: "record_code" },
   corrective_reports: { one: "CM report", many: "CM reports", code: "pdf_file_name" },
   products: { one: "product", many: "products", code: "sku", title: "name" },
+  product_targets: { one: "product target", many: "product targets", code: "year" },
+  user_products: { one: "product assignment", many: "product assignments" },
+  solutions: { one: "solution", many: "solutions", code: "name", title: "description" },
+  solution_categories: { one: "solution category", many: "solution categories", code: "name" },
   events: { one: "event", many: "events", code: "event_code", title: "title" },
   email_alert_logs: { one: "email log", many: "email logs" },
 };
@@ -212,9 +217,18 @@ export async function restoreFromRecycleBin(user: AuthenticatedUser, entryId: nu
         row[key.column] = null;
         notes.push(`${labelOf(saved)}: its ${parent} no longer exists, so that field was left empty`);
       }
+      // Only the columns the copy has: a column added since it was binned gets its default (e.g. a
+      // NOT NULL column with a default), and a column dropped since is ignored.
+      const { rows: columns } = await tx.execute(
+        sql`select column_name from information_schema.columns where table_schema = 'public' and table_name = ${saved.table} order by ordinal_position`
+      );
+      const list = sql.join(
+        columns.map((c) => String(c.column_name)).filter((c) => c in row).map((c) => ident(c)),
+        sql`, `
+      );
       try {
         await tx.execute(
-          sql`insert into ${ident(saved.table)} select * from jsonb_populate_record(null::${ident(saved.table)}, ${JSON.stringify(row)}::jsonb)`
+          sql`insert into ${ident(saved.table)} (${list}) select ${list} from jsonb_populate_record(null::${ident(saved.table)}, ${JSON.stringify(row)}::jsonb)`
         );
       } catch (err) {
         const pg = pgError(err);

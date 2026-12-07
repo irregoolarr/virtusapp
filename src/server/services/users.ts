@@ -1,5 +1,5 @@
-import { and, asc, eq, ne } from "drizzle-orm";
-import { db, roles, sessions, users } from "@/db";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { db, products, roles, sessions, teams, userProducts, users } from "@/db";
 import { hashPassword, hashSessionToken, verifyPassword } from "@/lib/auth";
 import { ApiError, badRequest, notFound, serialize } from "@/server/http";
 import type { TeamMember } from "@/shared/types";
@@ -18,27 +18,53 @@ const publicColumns = {
   availability: users.availability,
   isActive: users.isActive,
   roleId: users.roleId,
+  teamId: users.teamId,
 };
 
+/** Replace a user's Product Assigned list. */
+async function setProducts(userId: number, productIds: number[]): Promise<void> {
+  const ids = [...new Set(productIds)];
+  if (ids.length) {
+    const found = await db.select({ id: products.id }).from(products).where(inArray(products.id, ids));
+    if (found.length !== ids.length) throw badRequest("One of the assigned products no longer exists");
+  }
+  await db.transaction(async (tx) => {
+    await tx.delete(userProducts).where(eq(userProducts.userId, userId));
+    if (ids.length) await tx.insert(userProducts).values(ids.map((productId) => ({ userId, productId })));
+  });
+}
+
+async function ensureTeam(teamId: number | null | undefined): Promise<void> {
+  if (!teamId) return;
+  const [t] = await db.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).limit(1);
+  if (!t) throw badRequest("That team no longer exists");
+}
+
 export async function listTeam(): Promise<TeamMember[]> {
-  const rows = await db
-    .select({
-      ...publicColumns,
-      roleName: roles.name,
-      roleSlug: roles.slug,
-      lastLoginAt: users.lastLoginAt,
-      createdAt: users.createdAt,
-    })
-    .from(users)
-    .innerJoin(roles, eq(users.roleId, roles.id))
-    .orderBy(asc(users.id));
-  return rows.map(serialize);
+  const [rows, assigned] = await Promise.all([
+    db
+      .select({
+        ...publicColumns,
+        roleName: roles.name,
+        roleSlug: roles.slug,
+        teamName: teams.name,
+        lastLoginAt: users.lastLoginAt,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .innerJoin(roles, eq(users.roleId, roles.id))
+      .leftJoin(teams, eq(users.teamId, teams.id))
+      .orderBy(asc(users.id)),
+    db.select({ userId: userProducts.userId, productId: userProducts.productId }).from(userProducts),
+  ]);
+  return rows.map((u) => serialize({ ...u, productIds: assigned.filter((a) => a.userId === u.id).map((a) => a.productId) }));
 }
 
 export async function createUser(d: z.output<typeof userCreateSchema>) {
   const email = d.email.trim().toLowerCase();
   const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
   if (existing.length > 0) throw new ApiError(409, "Email already exists");
+  await ensureTeam(d.teamId);
   const [created] = await db
     .insert(users)
     .values({
@@ -52,12 +78,15 @@ export async function createUser(d: z.output<typeof userCreateSchema>) {
       availability: d.availability,
       isActive: d.isActive,
       roleId: d.roleId,
+      teamId: d.teamId ?? null,
     })
     .returning({ ...publicColumns, createdAt: users.createdAt });
+  if (d.productIds) await setProducts(created.id, d.productIds);
   return serialize(created);
 }
 
 export async function updateUser(id: number, d: z.output<typeof userUpdateSchema>) {
+  await ensureTeam(d.teamId);
   const patch = {
     updatedAt: new Date(),
     ...(d.name !== undefined && { name: d.name.trim() }),
@@ -67,10 +96,12 @@ export async function updateUser(id: number, d: z.output<typeof userUpdateSchema
     ...(d.availability !== undefined && { availability: d.availability }),
     ...(d.isActive !== undefined && { isActive: d.isActive }),
     ...(d.roleId !== undefined && { roleId: d.roleId }),
+    ...(d.teamId !== undefined && { teamId: d.teamId }),
     ...(d.password !== undefined && { passwordHash: hashPassword(d.password) }),
   };
   const [updated] = await db.update(users).set(patch).where(eq(users.id, id)).returning(publicColumns);
   if (!updated) throw notFound();
+  if (d.productIds) await setProducts(id, d.productIds);
   return updated;
 }
 

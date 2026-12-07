@@ -13,12 +13,13 @@ import {
   maintenanceRecords,
   preventiveMaintenances,
   products,
+  solutionCategories,
+  solutions,
   serviceNumbers,
   users,
 } from "@/db";
 import { badRequest, notFound, serialize } from "@/server/http";
 import { MAINTENANCE_RECORD_PREFIX, isCorrectiveDone, isUnlimitedCm, type MaintenanceKind, type ServiceType } from "@/shared/constants";
-import { maintenanceRecordUpdateSchema } from "@/shared/schemas";
 import type {
   CorrectiveItem,
   CorrectiveRecordDetail,
@@ -39,7 +40,6 @@ import { presentService, type ServiceRow } from "./serviceView";
 export type RecordRow = typeof maintenanceRecords.$inferSelect;
 
 const servicePic = alias(users, "service_pic");
-const recordAssignee = alias(users, "record_assignee");
 
 const ticketDone = (t: { status: string }) => isCorrectiveDone(t.status);
 const visitDone = (v: { status: string }) => v.status === "Completed";
@@ -53,24 +53,25 @@ async function recordBases(where: SQL | undefined): Promise<MaintenanceRecordBas
       customerEmail: customers.contactEmail,
       partnerName: businessPartners.name,
       productName: products.name,
+      solutionName: solutions.name,
+      solutionCategoryName: solutionCategories.name,
       picName: servicePic.name,
       picAvatarColor: servicePic.avatarColor,
-      assigneeName: recordAssignee.name,
     })
     .from(maintenanceRecords)
     .innerJoin(serviceNumbers, eq(maintenanceRecords.serviceNumberId, serviceNumbers.id))
     .leftJoin(customers, eq(serviceNumbers.customerId, customers.id))
     .leftJoin(businessPartners, eq(serviceNumbers.partnerId, businessPartners.id))
     .leftJoin(products, eq(serviceNumbers.productId, products.id))
+    .leftJoin(solutions, eq(serviceNumbers.solutionId, solutions.id))
+    .leftJoin(solutionCategories, eq(serviceNumbers.solutionCategoryId, solutionCategories.id))
     .leftJoin(servicePic, eq(serviceNumbers.picUserId, servicePic.id))
-    .leftJoin(recordAssignee, eq(maintenanceRecords.assigneeId, recordAssignee.id))
     .where(where)
     .orderBy(desc(maintenanceRecords.createdAt));
-  return rows.map(({ record, service, assigneeName, ...refs }) =>
+  return rows.map(({ record, service, ...refs }) =>
     serialize({
       ...record,
       kind: record.kind as MaintenanceKind,
-      assigneeName,
       quota: (record.kind === "corrective" ? service.cmCount : service.pmCount) ?? 0,
       unlimited: record.kind === "corrective" && isUnlimitedCm(service.cmOption),
       service: { ...presentService(service), ...refs },
@@ -178,25 +179,9 @@ export async function getPreventiveRecord(id: number): Promise<PreventiveRecordD
   return { record: { ...base, ...progress(visits, visitDone) }, slots: slots(base.quota, visits, visitDone) };
 }
 
-// ---- General Info -------------------------------------------------------------------
-
-export async function updateRecord(kind: MaintenanceKind, id: number, d: z.output<typeof maintenanceRecordUpdateSchema>) {
-  const [updated] = await db
-    .update(maintenanceRecords)
-    .set({
-      updatedAt: new Date(),
-      ...(d.assigneeId !== undefined && { assigneeId: d.assigneeId }),
-      ...(d.notes !== undefined && { notes: d.notes?.trim() || null }),
-    })
-    .where(and(eq(maintenanceRecords.id, id), eq(maintenanceRecords.kind, kind)))
-    .returning();
-  if (!updated) throw notFound();
-  return kind === "corrective" ? getCorrectiveRecord(id) : getPreventiveRecord(id);
-}
-
 // ---- Created from the Service Number --------------------------------------------------
 
-/** The service's record of this kind, creating it the first time (default engineer = the service PIC). */
+/** The service's record of this kind, creating it the first time. */
 export async function ensureRecord(kind: MaintenanceKind, service: ServiceRow): Promise<{ record: RecordRow; created: boolean }> {
   const [existing] = await db
     .select()
@@ -212,7 +197,6 @@ export async function ensureRecord(kind: MaintenanceKind, service: ServiceRow): 
       recordCode: nextFormattedCode(MAINTENANCE_RECORD_PREFIX[kind], seq),
       kind,
       serviceNumberId: service.id,
-      assigneeId: service.picUserId,
     })
     .returning();
   return { record, created: true };

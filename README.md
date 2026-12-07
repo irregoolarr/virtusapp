@@ -4,7 +4,7 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 
 ## Included Capabilities
 
-- **Executive Dashboard**: Real-time KPI summary, weekly workload paired bar chart, radial SLA compliance gauge, active incidents, upcoming PM schedules, and alert dispatch stream.
+- **Executive Dashboard**: Real-time KPI summary, **Recog vs Not Recog** service prices, **Target Product & Services** (each product's target of the year against what is recognized), weekly workload paired bar chart, active incidents, upcoming PM schedules, and alert dispatch stream.
 - **Corrective Maintenance**: One record per Service Number (created from it) with tabs **General Info | CM 1 … N** (N = the service's CM amount; with CM Option *Unlimited* a new tab appears for each ticket logged). Each tab is an incident (`Reported` -> `Diagnosing` -> `In Repair` -> `Resolved` -> `Closed`) with severity, SLA countdown, root cause, resolution and activity history; a tab opens once the one before it is resolved or closed.
 - **Preventive Maintenance**: One record per Service Number with tabs **General Info | Preventive 1 … N** (N = the PM amount): visits planned evenly over the contract, inspection checklists, completion reports; a visit opens once the one before it is completed.
 - **Implementation Status**: Project rollout tracking (`Kickoff` -> `Configuration` -> `UAT / Staging` -> `Go-Live`), completion percentage, milestones, and blocker tracking.
@@ -12,9 +12,9 @@ Full-stack operational workspace for Managed Service Teams, powered by **Next.js
 - **Pipeline Info**: Deal tracking (`Contacted` -> `Negotiation` -> `Offer Sent` -> `Deal Closed`) with deal values and win probabilities.
 - **Customer & Business Partner Info**: Enterprise customer accounts, primary/escalation contacts, vendor/principal/integrator partners, and account managers.
 - **Service Number List**: Unique contract/circuit registry (`SRV-*`) with PID, customer, partner, product, assigned PIC and a price breakdown (Installation + PM + CM = Total). The Service Type (Installation / Maintenance → Preventive, Corrective) creates the Implementation project and the Preventive / Corrective records automatically, and its status (Active → Expiring Soon → Expired) follows the End Date by itself. Expiry alerts and one-click reminder scheduling.
-- **Product & Solution Catalog**: Managed service SKUs, target SLAs, vendor mapping, pricing models, and active deployment counts.
+- **Products & Solutions**: Products (SKU / License, name, description, Active / Not Active) with their **targets of the year**, and Solutions (Active / EOL / EOS) with their categories.
 - **Event Management & Reporting**: Scheduled reminders (one-time or recurring `Daily`/`Weekly`/`Monthly`) with a background PostgreSQL worker (`src/instrumentation.ts`), live SMTP email alerting (`nodemailer`) + Sandbox Outbox audit log, CSV exports, and email digest dispatch.
-- **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) and live interactive Role-Based Access Control permission matrix.
+- **Team & RBAC**: User management (`Super Admin`, `Service Manager`, `Field Engineer`, `Account Lead`, `Viewer`) with each user's **Team** and **Product Assigned**, a Teams list, and live interactive Role-Based Access Control permission matrix.
 - **Sessions**: signed out after a period without activity that a Super Admin chooses in **Settings → Session** (15 min to 1 day), with a warning one minute before.
 
 ## Prerequisites & Installation
@@ -296,13 +296,12 @@ src/
 
 ## Currency
 
-All amounts (service price, deal value, unit price, service value) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns.
-The dashboard shows a USD/IDR reference line from **Bank Indonesia — Kurs Transaksi BI** (`wskursbi.asmx`, middle of buy/sell),
-cached for 6 hours, with `open.er-api.com` as a labelled fallback when BI cannot be reached. USD is information only.
+All amounts (service prices, deal values, targets) are stored and shown in **Rupiah (IDR)**, as whole rupiah in `bigint` columns. There is no exchange rate.
 
 ## Service Numbers workflow
 
-- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Price Service, Status, SLA Tier, CM Option, Start / End Date, Product & Solution (from **Products & Solutions**) and Assigned PIC.
+- **Fields:** Service Number, PID (project ID), Customer, Partner (both picked from **Customers & Partners**), Service Name, Service Type, Price Service, Status, SLA Tier, CM Option, Start / End Date, Solution and its Category, **Recog** and **Recog Date**, Product (from **Products & Solutions**) and Assigned PIC.
+- **Recog** (revenue recognition) is set by hand: **Not Recog** (default) or **Recog**, which needs the **Recog Date**. Going back to Not Recog clears the date. The list can be filtered on it. A category must belong to the chosen solution; choosing another solution clears the category.
 - **Service Type** is Installation and/or Maintenance; Maintenance is Preventive, Corrective or both. At least one is required.
 - **CM Option** (next to SLA Tier): **Standard** or **Managed Service** use the **Amount of CM** as the number of corrective tickets; **Unlimited** has no CM amount (the field shows *Unlimited*) and the Corrective record gets a new tab each time a ticket is logged. Switching back from Unlimited needs a CM amount that covers the tickets already used.
 - **Price Service** is a breakdown; each part appears only while its type is ticked, and the **Total** is calculated (any total sent by a client is ignored):
@@ -333,17 +332,27 @@ Both menus list **one record per Service Number**; there is no New button — re
 General Info | CM 1 | CM 2 | CM 3 | CM 4        (Preventive 1 … N on a Preventive record)
 ```
 
-- **General Info** explains where the record comes from (information only, not links or edit fields): its Service Number, PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The record's own fields are the default engineer for new tickets / visits and general maintenance notes. On a Corrective record it also lists the **finished tickets** (Resolved / Closed): **CM k** opens that tab, and **Download** gets its CM report PDF.
+- **General Info** shows where the record comes from (information only, nothing to save): its Service Number, PID, customer, partner, product, PIC, Service Type, contract and status, the CM / PM price and amount, and progress. The **Service Number** is a link: it opens that Service Number so its information can be edited there. New tickets and visits go to the service's **PIC** by default. On a Corrective record it also lists the **finished tickets** (Resolved / Closed): **CM k** opens that tab, and **Download** gets its CM report PDF.
 - **Tabs unlock in order:** CM *k* can be logged or edited only once CM *k-1* is **Resolved or Closed**; Preventive *k* only once Preventive *k-1* is **Completed**. Locked tabs are greyed out, and the API refuses edits and actions on them too. Reopening a ticket locks the tabs after it again until it is resolved.
 - Links (`/corrective/<id>?tab=2`) and the notification bell open the right tab.
 
 ## Corrective Maintenance workflow
 
-- **Logging:** fill an open CM tab (Corrective Title, description, category, source, priority, SLA target, engineer, escalation partner) and press **Log CM k**; customer, service and product come from the record. A pop-up then asks **how many CM tickets this problem uses** (1 up to the tickets still available, shown as *Tickets available: N of Q*, or *Unlimited*) and **why** (required). Confirm logs it. Tickets are deleted from the last one back, so tabs stay in order.
+- **Logging:** fill an open CM tab and press **Log CM k**. The tab is laid out as:
+
+  | | | |
+  |---|---|---|
+  | Corrective Title | Category | Status |
+  | Symptom & Description (spans three rows) | Sub Category | Assigned Engineer |
+  | | Priority | Source |
+  | | SLA Target | Escalation Partner |
+
+  followed by **Root Cause Analysis** and **Resolution Detail** (filled in from the CM report when the ticket is resolved). customer, service and product come from the record. A pop-up then asks **how many CM tickets this problem uses** (1 up to the tickets still available, shown as *Tickets available: N of Q*, or *Unlimited*) and **why** (required). Confirm logs it. Tickets are deleted from the last one back, so tabs stay in order.
 - **One problem, several tickets:** a problem that uses 2 tickets is logged once on CM *k* and also fills CM *k+1*, which shows the same details read-only (*with CM k*). The problem counts as 2 of the CM amount, the CM amount can't go below that, and the tab after the last one it uses opens once it is resolved.
 - **Update Ticket** (on the ticket's tab) revises how many tickets the problem uses, e.g. 1 → 3, with a reason (required; recorded in the Activity History). More tickets take the free tabs right after it, within the CM amount; fewer tickets are only possible while no ticket comes after it, so tabs stay in order.
-- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolved** → **Close** (after the customer confirms). **Reopen** (reason required) sends a resolved/closed ticket back to Diagnosing with a fresh SLA target. Close and Reopen open inline on the tab.
-- **Resolved → CM report:** the **Resolved** button at the top of a Corrective tab opens the ticket's **CM report** (`/corrective/<record>/report/<ticket>`), the Laporan Corrective Maintenance template from `src/report/cm-report.html`, pre-filled from the ticket (customer, product, ticket number, dates, priority → severity, root cause, timeline). It saves as a draft while you type. Only the values can be typed in: headings and standard paragraphs are fixed template text, and a **What to fill in** list next to the report shows each value to complete (click one to jump to it) and how many are done. **Confirm** checks that every part is filled in (no empty values or `[…]` template hints; the customer signature date and pictures are optional) and marks what is missing in red. Once complete it generates the **PDF** (A4, cover, contents, BAB 1–7, header and *Halaman X dari Y* footer), stores it, downloads it, goes back to the Corrective record, and resolves the ticket with the report's root cause and actions as the resolution detail. It can also email the customer contact with the PDF attached. Confirming again later (e.g. after a correction or a reopen) regenerates the PDF. The **CM Report** button on the tab and the General Info table download it. The PDF is generated by the app itself (no browser or external tool needed); pictures must be PNG or JPEG, which the editor ensures on upload.
+- **Lifecycle:** Reported → Diagnosing → In Repair → **Resolved** → **Close** (after the customer confirms). **Reopen** (reason required) sends a *resolved* ticket back to Diagnosing with a fresh SLA target. Close and Reopen open inline on the tab.
+- **Closed is final:** a closed ticket can't be edited, reopened, deleted or have its ticket count updated (Update Ticket, Reopen and Delete disappear, and its fields are read-only). Its CM report can still be viewed and downloaded, not changed. The API refuses these changes too.
+- **Resolved → CM report:** the **Resolved** button at the top of a Corrective tab opens the ticket's **CM report** (`/corrective/<record>/report/<ticket>`), the Laporan Corrective Maintenance template from `src/report/cm-report.html`, pre-filled from the ticket (customer, product, ticket number, dates, priority → severity, root cause, timeline), with the **Virtus logo** already in place (`public/images/virtus-logo-full.png`; it is added to any report that has no vendor logo). It saves as a draft while you type. Only the values can be typed in: headings and standard paragraphs are fixed template text, and a **What to fill in** list next to the report shows each value to complete (click one to jump to it) and how many are done. **Confirm** checks that every part is filled in (no empty values or `[…]` template hints; the customer signature date and pictures are optional) and marks what is missing in red. Once complete it generates the **PDF** (A4, cover, contents, BAB 1–7, header and *Halaman X dari Y* footer), stores it, downloads it, goes back to the Corrective record, and resolves the ticket with the report's root cause and actions as the resolution detail. It can also email the customer contact with the PDF attached. Confirming again later (e.g. after a correction or a reopen) regenerates the PDF. The **CM Report** button on the tab and the General Info table download it. The PDF is generated by the app itself (no browser or external tool needed); pictures must be PNG or JPEG, which the editor ensures on upload.
 - **Category / subcategory and source** (Phone, Email, Portal, WhatsApp, Monitoring Alert, Walk-in) on every ticket; Reports shows incidents by category and the SLA-met rate.
 - **SLA:** target defaults from priority (Critical 4h, High 8h, Medium 24h, Low 72h) and can be changed per ticket. The list and the tab show a live countdown (on track / at risk / breached).
   - A Critical ticket open longer than **Critical Escalation (Minutes)** in **Settings** emails all Super Admins and Service Managers once.
@@ -373,6 +382,15 @@ General Info | CM 1 | CM 2 | CM 3 | CM 4        (Preventive 1 … N on a Prevent
 - The Dashboard shows **Pipeline by stage**, Reports the **Pipeline Revenue Forecast** (and a pipeline section in the CSV); the email digest includes the closed pipeline value.
 - A POC decided as **Success** can create its deal directly. Deleted deals go to the Recycle Bin.
 - Permissions: `pipeline:read` / `pipeline:write` / `pipeline:delete` (Service Manager and Account Lead read + write, Viewer read).
+
+## Products & Solutions, Targets and Teams
+
+- **Products** (Products & Solutions → Products): SKU / License (stored in capitals, unique), Product Name, Description, Status Active / Not Active. Enter the product first; once saved, its **Targets** tab opens. Deleting a product moves it with its targets and assignments to the Recycle Bin.
+- **Solutions:** Solution, Description, Status **Active / EOL / EOS**. Once saved, add its **Categories** (renamed or deleted inline; a Service Number keeps its solution when its category is deleted).
+- **Targets** (one per product and year): Year, Start – End date (whole calendar year by default), **Target of the year – Products** and **– Services**, in Rupiah. What is reached comes from the product's Service Numbers marked **Recog** whose Recog Date falls in the period: the **Installation** price counts toward Products, the **Maintenance** (PM + CM) price toward Services. The Targets tab lists every product's targets with progress bars.
+- **Teams** (Team → Teams): name and description. Each user has one **Team** and a **Product Assigned** list (Team → Members → open a user). Deleting a team leaves its members without a team.
+- **Dashboard:** **Recog vs Not Recog** totals of the Service Numbers' prices, and the **Target Product & Services** tab: targets of the chosen year with progress, totals for Products and Services. People see the targets of the products assigned to them; with `dashboard:all_targets` (Super Admin, Service Manager) they see every product's, and can filter by user and team.
+- Permissions: `products:read` / `products:write` / `products:delete` cover products, solutions and targets; teams need `users:manage`.
 
 ## Sessions & confirmations
 

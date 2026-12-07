@@ -83,6 +83,8 @@ export interface CmReportResponse {
 
 export interface CmReportPrefill {
   fields: Record<string, string>;
+  /** The Virtus logo in the vendor logo slot. */
+  images: Record<string, string>;
   tables: CmReportData["tables"];
 }
 
@@ -113,6 +115,9 @@ export type CustomerRecord = Row<typeof db.customers>;
 export type PartnerRecord = Row<typeof db.businessPartners>;
 export type ServiceRecord = Row<typeof db.serviceNumbers>;
 export type ProductRecord = Row<typeof db.products>;
+export type SolutionRecord = Row<typeof db.solutions>;
+export type ProductTargetRecord = Row<typeof db.productTargets>;
+export type TeamRecord = Row<typeof db.teams>;
 export type EventRecord = Row<typeof db.events>;
 export type AlertLogRecord = Row<typeof db.emailAlertLogs>;
 export type RoleRecord = Row<typeof db.roles>;
@@ -154,6 +159,8 @@ export type ServiceItem = ServiceView & {
   customerEmail: string | null;
   partnerName: string | null;
   productName: string | null;
+  solutionName: string | null;
+  solutionCategoryName: string | null;
   picName: string | null;
   picAvatarColor: string | null;
 };
@@ -171,9 +178,6 @@ export interface MaintenanceRecordBase {
   recordCode: string;
   kind: MaintenanceKind;
   serviceNumberId: number;
-  assigneeId: number | null;
-  assigneeName: string | null;
-  notes: string | null;
   createdAt: string;
   updatedAt: string;
   /**
@@ -232,7 +236,33 @@ export interface ServiceSaveResponse {
   notes: string[];
 }
 
-export type ProductItem = ProductRecord & { partnerName: string | null; activeDeployments: number };
+export type ProductItem = ProductRecord & {
+  /** Service Numbers using the product. */
+  serviceCount: number;
+  /** Users the product is assigned to (Team → Product Assigned). */
+  assignedUsers: Array<{ id: number; name: string }>;
+  targetCount: number;
+};
+
+export type SolutionItem = SolutionRecord & {
+  categories: Array<{ id: number; name: string }>;
+  serviceCount: number;
+};
+
+/** A product's target of the year and how much of it Recog Service Numbers have reached. */
+export type ProductTargetItem = ProductTargetRecord & {
+  productName: string;
+  productSku: string;
+  /** Installation prices of Recog Service Numbers of the product, recognized within the period. */
+  achievedProductsIdr: number;
+  /** Maintenance (PM + CM) prices of those Service Numbers. */
+  achievedServicesIdr: number;
+  recogServiceCount: number;
+  /** Users the product is assigned to. */
+  userIds: number[];
+};
+
+export type TeamItem = TeamRecord & { members: Array<{ id: number; name: string }> };
 
 export type EventItem = EventRecord & { createdByName: string | null };
 export interface EventsResponse {
@@ -242,8 +272,8 @@ export interface EventsResponse {
 
 export type TeamMember = Pick<
   UserRecord,
-  "id" | "name" | "email" | "jobTitle" | "department" | "phone" | "avatarColor" | "availability" | "isActive" | "roleId" | "lastLoginAt" | "createdAt"
-> & { roleName: string; roleSlug: string };
+  "id" | "name" | "email" | "jobTitle" | "department" | "phone" | "avatarColor" | "availability" | "isActive" | "roleId" | "teamId" | "lastLoginAt" | "createdAt"
+> & { roleName: string; roleSlug: string; teamName: string | null; productIds: number[] };
 
 export type RoleItem = RoleRecord & { memberCount: number };
 export interface PermissionDefinition {
@@ -274,24 +304,16 @@ export interface CommentItem {
 export interface LookupsData {
   customers: Array<{ id: number; name: string; code: string }>;
   partners: Array<{ id: number; name: string; code: string }>;
-  products: Array<{ id: number; name: string; sku: string }>;
+  products: Array<{ id: number; name: string; sku: string; status: string }>;
+  solutions: Array<{ id: number; name: string; status: string; categories: Array<{ id: number; name: string }> }>;
+  teams: Array<{ id: number; name: string }>;
   services: Array<{ id: number; serviceNumber: string; title: string; customerId: number; serviceTypes: ServiceType[] }>;
-  users: Array<{ id: number; name: string; email: string; jobTitle: string; avatarColor: string; availability: string; isActive: boolean }>;
+  users: Array<{ id: number; name: string; email: string; jobTitle: string; avatarColor: string; availability: string; isActive: boolean; teamId: number | null }>;
   roles: Array<{ id: number; name: string; slug: string }>;
   badges: { corrective: number; preventive: number; pipeline: number; events: number };
 }
 
 export type ActivityItem = Wire<(typeof db.activities)["$inferSelect"]> & { actorName: string | null };
-
-export interface ExchangeRateInfo {
-  /** Rupiah per 1 USD (BI middle rate when official). */
-  rate: number;
-  buy: number | null;
-  sell: number | null;
-  date: string;
-  source: string;
-  official: boolean;
-}
 
 /** One item in the top-bar notification bell (GET /api/notifications). */
 export interface NotificationItem {

@@ -178,13 +178,11 @@ export function RecordPage({ kind }: { kind: MaintenanceKind }) {
                 {/* Visited tabs stay mounted (hidden) so unsaved edits survive switching tabs. */}
                 <div hidden={tab !== "info"}>
                   <GeneralInfo
-                    key={record.updatedAt}
                     record={record}
                     used={record.used}
                     done={record.done}
                     tickets={tickets}
                     canWrite={can("maintenance:write")}
-                    onSaved={reload}
                     onOpenTab={(n) => choose(String(n))}
                   />
                 </div>

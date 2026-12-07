@@ -1,6 +1,9 @@
 import { PIPELINE_STAGES, isCorrectiveDone } from "@/shared/constants";
 import { currentVisitIds } from "@/shared/pm";
-import { serviceStatus } from "@/shared/serviceRules";
+import { servicePrice, serviceStatus } from "@/shared/serviceRules";
+import type { AuthenticatedUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/rbac";
+import { listTargets, productsOfUser } from "./productTargets";
 import { desc } from "drizzle-orm";
 import {
   businessPartners,
@@ -18,8 +21,13 @@ import {
 } from "@/db";
 import { serialize } from "@/server/http";
 
-/** Everything the dashboard page needs in one round trip. */
-export async function getDashboard() {
+/**
+ * Everything the dashboard page needs in one round trip. Target Product & Services: every product's
+ * targets with dashboard:all_targets, otherwise only the products assigned to the user.
+ */
+export async function getDashboard(user: AuthenticatedUser) {
+  const allTargets = hasPermission(user.permissions, "dashboard:all_targets");
+  const targetsPromise = allTargets ? listTargets() : productsOfUser(user.id).then((ids) => listTargets(ids));
 
   const [
     cmRows,
@@ -132,6 +140,18 @@ export async function getDashboard() {
 
   const scheduledEvents = eventRows.filter((e) => e.status === "Scheduled").length;
 
+  // Revenue recognition of the Service Numbers (set by hand on each one).
+  const recognition = (status: "Recog" | "Not Recog") => {
+    const rows = srvRows.filter((s) => (s.recogStatus === "Recog") === (status === "Recog"));
+    const prices = rows.map((s) => servicePrice(s));
+    return {
+      count: rows.length,
+      totalIdr: prices.reduce((n, p) => n + p.total, 0),
+      productsIdr: prices.reduce((n, p) => n + p.install, 0),
+      servicesIdr: prices.reduce((n, p) => n + p.maintenance, 0),
+    };
+  };
+
   return serialize({
     metrics: {
       openCorrective,
@@ -155,6 +175,8 @@ export async function getDashboard() {
       totalOpenTasks: openCorrective + activePm + activeImplementations,
     },
     pipelineByStage,
+    recognition: { recog: recognition("Recog"), notRecog: recognition("Not Recog") },
+    targets: { all: allTargets, items: await targetsPromise },
     incidentsByCustomer,
     upcomingWorkload,
     recentCorrective: cmRows.slice(0, 4),

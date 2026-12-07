@@ -12,18 +12,21 @@ import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { cn, getInitials } from "@/lib/utils";
-import type { PermissionDefinition, RoleItem, TeamMember } from "@/shared/types";
+import type { PermissionDefinition, RoleItem, TeamItem, TeamMember } from "@/shared/types";
 
 type TeamUserRow = TeamMember;
 type RoleRow = RoleItem;
 type PermDef = PermissionDefinition;
 
 export default function TeamRbacPage() {
-  const { user, can, refreshAuth, refreshLookups } = useAuth();
+  const { user, can, lookups, refreshAuth, refreshLookups } = useAuth();
   const { notify } = useToast();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<"members" | "roles" | "scopes" | "groups">("members");
+  const [tab, setTab] = useState<"members" | "teams" | "roles" | "scopes" | "groups">("members");
   const [team, setTeam] = useState<TeamUserRow[]>([]);
+  const [teams, setTeams] = useState<TeamItem[]>([]);
+  const [teamWindow, setTeamWindow] = useState<TeamItem | "new" | null>(null);
+  const [teamForm, setTeamForm] = useState({ name: "", description: "" });
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [perms, setPerms] = useState<PermDef[]>([]);
   const [search, setSearch] = useState("");
@@ -43,6 +46,8 @@ export default function TeamRbacPage() {
     availability: "Online",
     isActive: true,
     roleId: "",
+    teamId: "",
+    productIds: [] as number[],
   });
 
   const [roleForm, setRoleForm] = useState({
@@ -51,10 +56,12 @@ export default function TeamRbacPage() {
   });
 
   const loadAll = useCallback(async () => {
-    const [uRes, rRes] = await Promise.all([
+    const [uRes, rRes, tRes] = await Promise.all([
       fetch("/api/users", { cache: "no-store" }),
       fetch("/api/roles", { cache: "no-store" }),
+      fetch("/api/teams", { cache: "no-store" }),
     ]);
+    if (tRes.ok) setTeams(((await tRes.json()) as { items?: TeamItem[] }).items ?? []);
     if (uRes.ok) {
       const uData = await uRes.json();
       setTeam(uData.items ?? []);
@@ -74,7 +81,7 @@ export default function TeamRbacPage() {
     const q = search.toLowerCase().trim();
     if (!q) return team;
     return team.filter((u) =>
-      `${u.name} ${u.email} ${u.jobTitle} ${u.roleName}`.toLowerCase().includes(q)
+      `${u.name} ${u.email} ${u.jobTitle} ${u.roleName} ${u.teamName ?? ""}`.toLowerCase().includes(q)
     );
   }, [team, search]);
 
@@ -90,6 +97,8 @@ export default function TeamRbacPage() {
       availability: "Online",
       isActive: true,
       roleId: roles[2]?.id ? String(roles[2].id) : String(roles[0]?.id ?? ""),
+      teamId: "",
+      productIds: [],
     });
     setUserModalOpen(true);
   };
@@ -106,6 +115,8 @@ export default function TeamRbacPage() {
       availability: u.availability,
       isActive: u.isActive,
       roleId: String(u.roleId),
+      teamId: u.teamId ? String(u.teamId) : "",
+      productIds: u.productIds,
     });
     setUserModalOpen(true);
   };
@@ -122,6 +133,8 @@ export default function TeamRbacPage() {
         availability: userForm.availability,
         isActive: userForm.isActive,
         roleId: Number(userForm.roleId),
+        teamId: userForm.teamId ? Number(userForm.teamId) : null,
+        productIds: userForm.productIds,
       };
       if (!editingUser) {
         payload.email = userForm.email;
@@ -167,6 +180,54 @@ export default function TeamRbacPage() {
     }
     notify(`${u.name} deleted`);
     setUserModalOpen(false);
+    await Promise.all([loadAll(), refreshLookups()]);
+  };
+
+  const openTeam = (t: TeamItem | "new") => {
+    setTeamForm(t === "new" ? { name: "", description: "" } : { name: t.name, description: t.description });
+    setTeamWindow(t);
+  };
+
+  const saveTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const existing = teamWindow && teamWindow !== "new" ? teamWindow : null;
+    setSaving(true);
+    try {
+      const res = await fetch(existing ? `/api/teams/${existing.id}` : "/api/teams", {
+        method: existing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(teamForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Failed to save the team", "error");
+        return;
+      }
+      notify(existing ? "Team updated" : `Team ${data.item.name} created`);
+      setTeamWindow(null);
+      await Promise.all([loadAll(), refreshLookups()]);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeTeam = async (t: TeamItem | null) => {
+    if (!t) return;
+    const ok = await confirm({
+      title: "Delete team",
+      message: `Delete the team "${t.name}"?${t.members.length ? `\n\nIts ${t.members.length} member(s) stay, without a team.` : ""}`,
+      tone: "danger",
+      confirmLabel: "Delete",
+    });
+    if (!ok) return;
+    const res = await fetch(`/api/teams/${t.id}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      notify(data.error || "Failed to delete the team", "error");
+      return;
+    }
+    notify(`Team "${t.name}" deleted`);
+    setTeamWindow(null);
     await Promise.all([loadAll(), refreshLookups()]);
   };
 
@@ -243,6 +304,15 @@ export default function TeamRbacPage() {
 
   const activeUsersCount = team.filter((t) => t.isActive).length;
 
+  const productNames = (ids: number[]) => (lookups?.products ?? []).filter((p) => ids.includes(p.id)).map((p) => p.name);
+
+  const teamColumns: GridColumn<TeamItem>[] = [
+    { key: "name", header: "Team", width: 200 },
+    { key: "description", header: "Description", width: 300, wrap: true },
+    { key: "count", header: "Members", width: 90, align: "right", value: (t) => t.members.length },
+    { key: "members", header: "Members", width: 360, wrap: true, value: (t) => t.members.map((m) => m.name).join(", ") },
+  ];
+
   const userColumns: GridColumn<TeamUserRow>[] = [
     {
       key: "name",
@@ -269,6 +339,14 @@ export default function TeamRbacPage() {
     { key: "jobTitle", header: "Job Title", width: 200 },
     { key: "department", header: "Department", width: 150 },
     { key: "roleName", header: "Role", width: 150 },
+    { key: "teamName", header: "Team", width: 150 },
+    {
+      key: "products",
+      header: "Product Assigned",
+      width: 220,
+      wrap: true,
+      value: (r) => productNames(r.productIds).join(", "),
+    },
     { key: "availability", header: "Availability", width: 120 },
     {
       key: "isActive",
@@ -319,6 +397,7 @@ export default function TeamRbacPage() {
         <GridTabs
           tabs={[
             { key: "members", label: "Members" },
+            { key: "teams", label: "Teams" },
             { key: "roles", label: "Roles" },
             { key: "scopes", label: "Scopes" },
             { key: "groups", label: "Groups" },
@@ -360,9 +439,33 @@ export default function TeamRbacPage() {
                   ["Job Title", r.jobTitle],
                   ["Department", r.department],
                   ["Role", r.roleName],
+                  ["Team", r.teamName],
+                  ["Product Assigned", productNames(r.productIds).join(", ")],
                 ]}
               />
             )}
+          />
+        )}
+
+        {tab === "teams" && (
+          <DataGrid
+            key="teams"
+            title="Teams"
+            columns={teamColumns}
+            rows={teams.filter((t) => `${t.name} ${t.description} ${t.members.map((m) => m.name).join(" ")}`.toLowerCase().includes(search.toLowerCase()))}
+            getRowId={(t) => t.id}
+            exportName="teams"
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search teams or members..."
+            onRefresh={() => void loadAll()}
+            onOpen={(t) => can("users:manage") && openTeam(t)}
+            actions={[
+              { label: "New", onClick: () => openTeam("new"), hidden: !can("users:manage") },
+              { label: "Edit", needsSelection: true, hidden: !can("users:manage"), onClick: (t) => t && openTeam(t) },
+              { label: "Delete", needsSelection: true, tone: "danger", hidden: !can("users:manage"), onClick: (t) => void removeTeam(t) },
+            ]}
+            emptyMessage="No teams yet. Create one, then pick it as the Team of each member."
           />
         )}
 
@@ -581,6 +684,20 @@ export default function TeamRbacPage() {
                 ))}
               </select>
             </FieldLabel>
+            <FieldLabel label="Team">
+              <select
+                value={userForm.teamId}
+                onChange={(e) => setUserForm({ ...userForm, teamId: e.target.value })}
+                className={inputClass}
+              >
+                <option value="">— No team —</option>
+                {teams.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </FieldLabel>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <FieldLabel label="Availability">
               <select
                 value={userForm.availability}
@@ -594,6 +711,36 @@ export default function TeamRbacPage() {
               </select>
             </FieldLabel>
           </div>
+          <fieldset>
+            <legend className="text-[12.5px] font-semibold text-[#2B3036] mb-1">Product Assigned</legend>
+            <p className="text-[12px] text-[#6B7280] mb-2">Their Dashboard shows the targets of these products.</p>
+            {(lookups?.products ?? []).length === 0 ? (
+              <p className="text-[12.5px] text-[#6B7280]">No products yet: add them in Products &amp; Solutions.</p>
+            ) : (
+              <div className="max-h-44 overflow-auto rounded-sm border border-[#D9DEE3] divide-y divide-[#EEF1F4]">
+                {(lookups?.products ?? []).map((p) => {
+                  const checked = userForm.productIds.includes(p.id);
+                  return (
+                    <label key={p.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px] text-[#2B3036] hover:bg-[#F6F7F8]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setUserForm({
+                            ...userForm,
+                            productIds: checked ? userForm.productIds.filter((id) => id !== p.id) : [...userForm.productIds, p.id],
+                          })
+                        }
+                      />
+                      <span className="flex-1 truncate">{p.name}</span>
+                      <span className="font-mono text-[11px] text-[#6B7280]">{p.sku}</span>
+                      {p.status !== "Active" && <span className="text-[11px] text-[#9F1C1C]">{p.status}</span>}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </fieldset>
           <label className="flex items-center gap-2 text-[13px] text-[#2B3036]">
             <input
               type="checkbox"
@@ -603,6 +750,48 @@ export default function TeamRbacPage() {
             Account Active
           </label>
           <FormActions onCancel={() => setUserModalOpen(false)} saving={saving} />
+        </form>
+      </RecordModal>
+
+      {/* Team window */}
+      <RecordModal
+        open={teamWindow !== null}
+        onClose={() => setTeamWindow(null)}
+        title={teamWindow && teamWindow !== "new" ? teamWindow.name : "New Team"}
+        canDelete={Boolean(teamWindow && teamWindow !== "new" && can("users:manage"))}
+        onDelete={() => {
+          if (teamWindow && teamWindow !== "new") void removeTeam(teamWindow);
+        }}
+        showComments={false}
+      >
+        <form onSubmit={saveTeam} className="space-y-4">
+          <FieldLabel label="Team Name" required>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={100}
+              value={teamForm.name}
+              onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })}
+              className={inputClass}
+              placeholder="e.g. Network Services"
+            />
+          </FieldLabel>
+          <FieldLabel label="Description">
+            <textarea
+              rows={3}
+              value={teamForm.description}
+              onChange={(e) => setTeamForm({ ...teamForm, description: e.target.value })}
+              className={inputClass}
+            />
+          </FieldLabel>
+          {teamWindow && teamWindow !== "new" && (
+            <p className="text-[12.5px] text-[#4B5563]">
+              <span className="font-semibold text-[#2B3036]">Members:</span>{" "}
+              {teamWindow.members.map((m) => m.name).join(", ") || "None yet. Choose this team on a member (Members tab)."}
+            </p>
+          )}
+          <FormActions onCancel={() => setTeamWindow(null)} saving={saving} />
         </form>
       </RecordModal>
 

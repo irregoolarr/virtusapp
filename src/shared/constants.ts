@@ -76,7 +76,17 @@ export const MAINTENANCE_RECORD_PREFIX: Record<MaintenanceKind, string> = { corr
 /** Upper bound for the PM / CM amount on a service (= tabs on its record). */
 export const MAINTENANCE_MAX_SLOTS = 60;
 
-export const PRODUCT_STATUSES = ["Active", "Beta", "End of Support"] as const;
+export const PRODUCT_STATUSES = ["Active", "Not Active"] as const;
+/** Solution lifecycle: Active, EOL (End of Life), EOS (End of Support). */
+export const SOLUTION_STATUSES = ["Active", "EOL", "EOS"] as const;
+export const SOLUTION_STATUS_LABELS: Record<(typeof SOLUTION_STATUSES)[number], string> = {
+  Active: "Active",
+  EOL: "EOL (End of Life)",
+  EOS: "EOS (End of Support)",
+};
+/** Revenue recognition of a Service Number, set by hand. */
+export const RECOG_STATUSES = ["Not Recog", "Recog"] as const;
+export type RecogStatus = (typeof RECOG_STATUSES)[number];
 
 export const EVENT_TYPES = [
   "PM Reminder",

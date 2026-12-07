@@ -75,7 +75,7 @@ export default function CorrectivePage() {
       if (view === "open" && !r.current) return false;
       if (view === "breached" && (!r.current || slaInfo(r.current, now).state !== "breached")) return false;
       if (!q) return true;
-      return [r.recordCode, r.service.serviceNumber, r.service.pid, r.service.title, r.service.customerName, r.current?.ticketCode, r.current?.title, r.assigneeName]
+      return [r.recordCode, r.service.serviceNumber, r.service.pid, r.service.title, r.service.customerName, r.current?.ticketCode, r.current?.title, r.service.picName]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -139,7 +139,7 @@ export default function CorrectivePage() {
         );
       },
     },
-    { key: "engineer", header: "Engineer", width: 140, value: (r) => r.current?.assigneeName ?? r.assigneeName ?? "Unassigned" },
+    { key: "engineer", header: "Engineer", width: 140, value: (r) => r.current?.assigneeName ?? r.service.picName ?? "Unassigned" },
     { key: "endDate", header: "Contract End", width: 120, value: (r) => r.service.endDate, render: (r) => formatDate(r.service.endDate) },
   ];
 
@@ -175,7 +175,7 @@ export default function CorrectivePage() {
                 ["Product", r.service.productName],
                 ["Tickets", `${r.used} of ${r.quota} logged · ${r.done} resolved / closed`],
                 ["Current Ticket", r.current ? `${r.current.ticketCode} · ${r.current.status}` : "—"],
-                ["Default Engineer", r.assigneeName],
+                ["PIC", r.service.picName],
                 ["Contract", `${formatDate(r.service.startDate)} – ${formatDate(r.service.endDate)}`],
               ]}
             />

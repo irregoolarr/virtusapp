@@ -26,7 +26,9 @@ import {
   POC_STAGES,
   PREVENTIVE_STAGES,
   PRODUCT_STATUSES,
+  RECOG_STATUSES,
   SERVICE_TYPES,
+  SOLUTION_STATUSES,
   SEVERITIES,
   SLA_TIERS,
   CM_OPTIONS,
@@ -104,12 +106,6 @@ export const preventiveCreateSchema = z.object({
 export const preventiveUpdateSchema = preventiveCreateSchema
   .pick({ title: true, description: true, frequency: true, status: true, scheduledDate: true, category: true, subcategory: true, completionNotes: true, checklist: true, assigneeId: true })
   .partial();
-
-/** General Info of a Corrective / Preventive record. */
-export const maintenanceRecordUpdateSchema = z.object({
-  assigneeId: z.number().int().positive().optional().nullable(),
-  notes: z.string().max(5000).optional().nullable(),
-});
 
 export const implementationCreateSchema = z.object({
   title: z.string().min(2).max(180),
@@ -214,20 +210,51 @@ export const serviceCreateSchema = z.object({
   partnerId: z.number().int().positive().optional().nullable(),
   productId: z.number().int().positive().optional().nullable(),
   picUserId: z.number().int().positive().optional().nullable(),
+  solutionId: z.number().int().positive().optional().nullable(),
+  solutionCategoryId: z.number().int().positive().optional().nullable(),
+  // Revenue recognition, set by hand; Recog needs its date.
+  recogStatus: z.enum(RECOG_STATUSES).default("Not Recog"),
+  recogDate: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 
+/** Products & Solutions → Products: SKU / License, name, description, status. */
 export const productCreateSchema = z.object({
-  sku: z.string().min(2).max(48),
-  name: z.string().min(2).max(160),
-  category: z.string().min(2).max(80),
-  vendorName: z.string().min(2).max(120),
-  partnerId: z.number().int().positive().optional().nullable(),
-  description: z.string().min(2),
-  slaTargetHours: z.number().int().min(1).default(4),
-  pricingModel: z.string().min(2).max(80).default("Monthly Managed"),
-  unitPriceIdr: z.number().int().min(0).default(0),
+  sku: z.string().trim().min(2).max(48),
+  name: z.string().trim().min(2).max(160),
+  description: z.string().trim().max(5000).default(""),
   status: z.enum(PRODUCT_STATUSES).default("Active"),
+});
+
+/** Products & Solutions → Solutions (categories are added once the solution is saved). */
+export const solutionCreateSchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  description: z.string().trim().max(5000).default(""),
+  status: z.enum(SOLUTION_STATUSES).default("Active"),
+});
+
+export const solutionCategorySchema = z.object({
+  name: z.string().trim().min(1, "Enter the category name").max(120),
+});
+
+/** Target of the year for a product, in Rupiah. */
+export const productTargetSchema = z
+  .object({
+    productId: z.number().int().positive(),
+    year: z.number().int().min(2000).max(2100),
+    startDate: contractDate,
+    endDate: contractDate,
+    targetProductsIdr: z.number().int().min(0).default(0),
+    targetServicesIdr: z.number().int().min(0).default(0),
+  })
+  .refine((t) => new Date(t.endDate).getTime() >= new Date(t.startDate).getTime(), {
+    message: "End date must be on or after the start date",
+    path: ["endDate"],
+  });
+
+export const teamSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(2000).default(""),
 });
 
 export const eventCreateSchema = z.object({
@@ -258,6 +285,9 @@ export const userCreateSchema = z.object({
   availability: z.enum(AVAILABILITIES).default("Online"),
   isActive: z.boolean().default(true),
   roleId: z.number().int().positive(),
+  teamId: z.number().int().positive().optional().nullable(),
+  /** Product Assigned (replaces the user's list). */
+  productIds: z.array(z.number().int().positive()).max(500).optional(),
 });
 
 export const roleCreateSchema = z.object({
@@ -274,6 +304,8 @@ export const userUpdateSchema = z.object({
   availability: z.enum(AVAILABILITIES).optional(),
   isActive: z.boolean().optional(),
   roleId: z.number().int().positive().optional(),
+  teamId: z.number().int().positive().optional().nullable(),
+  productIds: z.array(z.number().int().positive()).max(500).optional(),
   password: z.string().min(6).optional(),
 });
 

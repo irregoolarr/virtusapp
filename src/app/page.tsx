@@ -12,8 +12,9 @@ import { ChartCard, EmptyChart } from "@/components/dashboard/ChartCard";
 import { DonutChart } from "@/components/dashboard/DonutChart";
 import { GroupedBarChart, StackedBarChart } from "@/components/dashboard/BarCharts";
 import { SERIES } from "@/components/dashboard/chartUtils";
-import { formatCurrency, formatCurrencyCompact, formatDateTime, formatShortDate, formatUsd } from "@/lib/utils";
-import type { ExchangeRateInfo } from "@/shared/types";
+import { TargetsPanel } from "@/components/dashboard/TargetsPanel";
+import type { ProductTargetItem } from "@/shared/types";
+import { formatCurrency, formatCurrencyCompact, formatDateTime, formatShortDate } from "@/lib/utils";
 
 interface DashboardPayload {
   metrics: {
@@ -33,6 +34,8 @@ interface DashboardPayload {
     scheduledEvents: number;
   };
   pipelineByStage: Array<{ stage: string; count: number; value: number }>;
+  recognition: Record<"recog" | "notRecog", { count: number; totalIdr: number; productsIdr: number; servicesIdr: number }>;
+  targets: { all: boolean; items: ProductTargetItem[] };
   incidentsByCustomer: Array<{ customer: string; total: number; open: number }>;
   upcomingWorkload: Array<{ weekStart: string; preventive: number; corrective: number; reminders: number }>;
   recentCorrective: Array<{ id: number; ticketCode: string; title: string; severity: string; status: string; dueDate: string | null }>;
@@ -41,7 +44,7 @@ interface DashboardPayload {
   recentAlerts: Array<{ id: number; subject: string; deliveryMode: string; status: string; sentAt: string }>;
 }
 
-const TABS = ["Overview", "Maintenance", "Alerts & Reminders"] as const;
+const TABS = ["Overview", "Target Product & Services", "Maintenance", "Alerts & Reminders"] as const;
 type Tab = (typeof TABS)[number];
 
 const STAGE_COLORS = [SERIES.blue, SERIES.orange, SERIES.aqua, SERIES.yellow];
@@ -54,8 +57,6 @@ export default function DashboardPage() {
   const [tab, setTab] = useState<Tab>("Overview");
   const [weeks, setWeeks] = useState(8);
   const [loading, setLoading] = useState(true);
-  const [fx, setFx] = useState<ExchangeRateInfo | null>(null);
-  const [fxState, setFxState] = useState<"loading" | "ready" | "unavailable">("loading");
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -67,28 +68,13 @@ export default function DashboardPage() {
     }
   }, []);
 
-  // Exchange rate loads separately so a slow Bank Indonesia response never blocks the dashboard.
-  const loadFx = useCallback(async () => {
-    setFxState("loading");
-    try {
-      const res = await fetch("/api/fx");
-      const rate = res.ok ? ((await res.json()).rate as ExchangeRateInfo | null) : null;
-      setFx(rate);
-      setFxState(rate ? "ready" : "unavailable");
-    } catch {
-      setFxState("unavailable");
-    }
-  }, []);
-
   useEffect(() => {
     if (!user) return;
     void loadDashboard();
-    void loadFx();
-  }, [user, loadDashboard, loadFx]);
+  }, [user, loadDashboard]);
 
 
   const m = data?.metrics;
-  const toUsd = (idr: number) => (fx ? ` ≈ ${formatUsd(idr / fx.rate)}` : "");
 
   const pipelineSlices = useMemo(
     () =>
@@ -101,6 +87,15 @@ export default function DashboardPage() {
     [data]
   );
   const pipelineTotal = pipelineSlices.reduce((s, x) => s + x.value, 0);
+
+  const recog = data?.recognition;
+  const recogSlices = recog
+    ? [
+        { label: "Recog", value: recog.recog.totalIdr, color: SERIES.blue, meta: `${recog.recog.count} service number${recog.recog.count === 1 ? "" : "s"}` },
+        { label: "Not Recog", value: recog.notRecog.totalIdr, color: SERIES.yellow, meta: `${recog.notRecog.count} service number${recog.notRecog.count === 1 ? "" : "s"}` },
+      ]
+    : [];
+  const recogTotal = recogSlices.reduce((s, x) => s + x.value, 0);
 
   const incidentRows = useMemo(
     () =>
@@ -195,7 +190,6 @@ export default function DashboardPage() {
               ]}
             />
           </div>
-          <ExchangeRateNote fx={fx} state={fxState} />
         </section>
 
         <KpiStrip
@@ -232,13 +226,31 @@ export default function DashboardPage() {
               {can("pipeline:read") && (
                 <ChartCard
                   title="Pipeline by stage"
-                  subtitle={`${formatCurrency(pipelineTotal)} total${toUsd(pipelineTotal)} · ${formatCurrency(m?.closedDealValue ?? 0)} closed`}
+                  subtitle={`${formatCurrency(pipelineTotal)} total · ${formatCurrency(m?.closedDealValue ?? 0)} closed`}
                   href="/pipeline"
                 >
                   {pipelineTotal > 0 ? (
                     <DonutChart slices={pipelineSlices} centerLabel="Total pipeline" formatValue={formatCurrencyCompact} />
                   ) : (
                     <EmptyChart message="No pipeline deals yet" />
+                  )}
+                </ChartCard>
+              )}
+
+              {can("services:read") && (
+                <ChartCard
+                  title="Recog vs Not Recog"
+                  subtitle={
+                    recog
+                      ? `Recog: ${formatCurrency(recog.recog.productsIdr)} products · ${formatCurrency(recog.recog.servicesIdr)} services`
+                      : undefined
+                  }
+                  href="/services"
+                >
+                  {recogTotal > 0 ? (
+                    <DonutChart slices={recogSlices} centerLabel="Service prices" formatValue={formatCurrencyCompact} />
+                  ) : (
+                    <EmptyChart message="No priced service numbers yet" />
                   )}
                 </ChartCard>
               )}
@@ -279,6 +291,8 @@ export default function DashboardPage() {
           </>
         )}
 
+        {tab === "Target Product & Services" && <TargetsPanel targets={data?.targets.items ?? []} all={data?.targets.all ?? false} />}
+
         {tab === "Maintenance" && (
           <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
             <ChartCard title="Open incidents" flush href="/corrective">
@@ -302,33 +316,5 @@ export default function DashboardPage() {
         )}
       </GridPage>
     </AppShell>
-  );
-}
-
-/** Reference USD/IDR rate (information only — every amount in VMS is in Rupiah). */
-function ExchangeRateNote({ fx, state }: { fx: ExchangeRateInfo | null; state: "loading" | "ready" | "unavailable" }) {
-  const id = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-t border-[#E9ECEF] bg-[#F6F7F8] text-[12px] text-[#4B5563]">
-      {state === "loading" && <span className="skeleton h-3 w-72 rounded-sm" aria-label="Loading exchange rate" />}
-      {state === "unavailable" && <span>USD/IDR reference rate is unavailable right now.</span>}
-      {state === "ready" && fx && (
-        <>
-          <span>
-            <span className="font-semibold text-[#2B3036]">USD 1 = Rp {id(fx.rate)}</span>
-            {fx.official ? " (kurs tengah)" : ""}
-          </span>
-          {fx.buy !== null && fx.sell !== null && (
-            <span>
-              Beli Rp {id(fx.buy)} · Jual Rp {id(fx.sell)}
-            </span>
-          )}
-          <span>
-            {fx.source} · {formatShortDate(fx.date)}
-          </span>
-          <span className="text-[#6B7280]">For information only — all amounts are in Rupiah.</span>
-        </>
-      )}
-    </div>
   );
 }
