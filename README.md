@@ -2,6 +2,8 @@
 
 Full-stack operational workspace for Managed Service Teams, powered by **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **Drizzle ORM**, and **PostgreSQL**.
 
+> **Developer documentation** lives in [`docs/`](docs/README.md): feature rules, architecture, data model, API and code reference, scheduler and alerts, operations, and known quirks ([maintainer notes](docs/maintainer-notes.md)).
+
 ## Included Capabilities
 
 - **Executive Dashboard**: Real-time KPI summary, **Recog vs Not Recog** service prices, **Target Product & Services** (each product's target of the year against what is recognized), weekly workload paired bar chart, active incidents, upcoming PM schedules, and alert dispatch stream.

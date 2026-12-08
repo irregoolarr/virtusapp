@@ -1,0 +1,148 @@
+# Frontend
+
+Every page is a client component (`"use client"`) rendered inside `AppShell`. Data comes from
+`fetch("/api/...", { cache: "no-store" })`; there is no client-side data library. Types come from
+`@/shared/types` and request shapes from `@/shared/schemas`.
+
+## Provider tree (`src/app/layout.tsx`)
+
+```
+<ToastProvider>            useToast().notify(message, tone)
+  <ConfirmProvider>        useConfirm()({ title, message, confirmLabel, tone }) → Promise<boolean>
+    <AuthProvider>         useAuth(): user, can(), lookups, refreshLookups(), logout(), idleTimeoutMinutes, expireSession()
+      {page}
+      <SessionTimeout/>    idle sign-out + keep-alive (see Users, Roles & Sessions)
+```
+
+Fonts: Inter (`--font-sans`) and JetBrains Mono (`--font-mono`) via `next/font/google`.
+
+### `AuthProvider`
+- On mount: `GET /api/auth/me`, then `GET /api/lookups` (dropdown data + sidebar badges).
+- Wraps `window.fetch` to catch any 401 from `/api/*` (except login/me) → toast "Your session has expired",
+  clear the user.
+- Redirects to `/login?next=<current path>` when there is no user (plain `/login` after a manual logout).
+- `can(permission)` checks the user's permission list (UI only — the API enforces).
+
+## Pages
+
+| Route | File | Main API calls | Sidebar permission |
+|---|---|---|---|
+| `/login` | `app/login/page.tsx` | `POST /api/auth/login` | public |
+| `/` Dashboard | `app/page.tsx` | `GET /api/dashboard` | `dashboard:read` |
+| `/corrective` | `app/corrective/page.tsx` | `GET …/corrective/records` | `maintenance:read` |
+| `/corrective/[id]` | `app/corrective/[id]/page.tsx` → `RecordPage kind="corrective"` | `GET …/corrective/records/:id` + ticket endpoints | |
+| `/corrective/[id]/report/[ticketId]` | → `CmReportEditor` | `…/:ticketId/report*`, report-template | |
+| `/preventive` | `app/preventive/page.tsx` | `GET …/preventive/records` | `maintenance:read` |
+| `/preventive/[id]` | → `RecordPage kind="preventive"` | `GET …/preventive/records/:id` + visit endpoints | |
+| `/pipeline` | `app/pipeline/page.tsx` | `/api/pipeline` | `pipeline:read` |
+| `/implementations` | `app/implementations/page.tsx` | `/api/implementations`, `/go-live` | `delivery:read` |
+| `/poc` | `app/poc/page.tsx` | `/api/poc`, `/decide` | `delivery:read` |
+| `/customers` | `app/customers/page.tsx` | `/api/customers`, `/api/partners` | `customers:read` |
+| `/services` | `app/services/page.tsx` | `/api/services` | `services:read` |
+| `/products` | `app/products/page.tsx` (tabs Products, Solutions, Targets) | `/api/products`, `/api/solutions`, `/api/product-targets` | `products:read` |
+| `/events` | `app/events/page.tsx` (tabs Schedules, Outbox) | `/api/events`, `/api/events/process` | `events:read` |
+| `/reports` | `app/reports/page.tsx` | `/api/reports` | `reports:read` |
+| `/team` | `app/team/page.tsx` (Members, Teams, Roles, Scopes, Groups) | `/api/users`, `/api/roles`, `/api/teams` | `users:read` |
+| `/settings` | `app/settings/page.tsx` | `/api/settings` | `settings:manage` |
+| `/recycle-bin` | `app/recycle-bin/page.tsx` | `/api/recycle-bin` | any `*:delete` |
+| `/profile` | `app/profile/page.tsx` | `/api/profile`, `/api/profile/password` | any (user menu) |
+
+The sidebar (`AppShell.tsx`) is one work group plus an *Administration* group (User Management, Settings,
+Recycle Bin). It can be collapsed (`localStorage["virtus.sidebarCollapsed"]`) and becomes a drawer below
+1024 px. The top bar holds the notification bell and the user menu (Profile, Sign out).
+
+## Shared UI components
+
+### `DataGrid` (`components/grid/DataGrid.tsx`)
+The service-desk table used by every list.
+
+| Prop | Purpose |
+|---|---|
+| `columns: GridColumn<T>[]` | `{ key, header, width?, render?, value?, align?, wrap? }` — `value` drives sorting and CSV. |
+| `rows`, `getRowId` | Data. |
+| `actions: GridAction<T>[]` | Toolbar buttons: `needsSelection`, `enabledFor(row)`, `hidden`, `active` (toggle), `tone: "danger"`. |
+| `filters` | Extra controls (`GridSelect`) on the toolbar. |
+| `search`, `onSearchChange` | Search box. |
+| `onOpen` | Double-click a row. |
+| `detail(row)` | Read-only panel under the grid for the selected row (`DetailList`). |
+| `rowTone(row)` | `"critical"` highlights a row. |
+| `exportName` | Enables client-side CSV export of the sorted rows. |
+| `variant` | `page` (title, toolbar, pager, page size), `panel` (actions only), `embedded` (table only). |
+
+Features: click-to-sort and a **Multisort** dialog (several sort keys), pager with page size, loading
+skeleton/progress bar, refresh button. Also exports `GridPage` (page wrapper), `GridSelect`, `GridTabs`.
+
+Cells (`grid/cells.tsx`): `Pill` (status badge), `severityTone`, `SegmentProgress`, `stageRatio`, `Mono`.
+
+### `RecordModal`
+Centered window (default) or right drawer for a record's form.
+- `entityType` + `entityId` + `showComments` (default true) → comments thread below the form.
+- Tracks unsaved edits (any input inside, except `[data-ignore-dirty]`) and asks before closing; **Esc**
+  closes (top dialog only).
+- `canDelete` / `onDelete` → delete button with confirmation.
+- `size="wide"` for records with grids (Activity History).
+
+Implementations and POC pass `showComments={false}` and show `ActivityHistory` instead; the team member
+editor has neither; Pipeline and Customers use the comments thread.
+
+### Dialogs, confirmations, toasts
+- `Dialog` / `TextButton` (`components/Dialog.tsx`): small modal; maintains a stack so Esc closes only the
+  newest dialog.
+- `useConfirm()` replaces `window.confirm` with a centered dialog (`tone: "danger"` for deletes).
+- `useToast().notify(msg, "success" | "error" | …)`.
+
+### Forms
+`FormFields.tsx`: `FieldLabel`, `inputClass`, `FormActions`. `MoneyInput`: Rupiah text box with thousand
+separators (`15.000.000`), digits only, no spinner, wheel-safe.
+
+### Records & history
+- `records/ActivityHistory.tsx`: timeline grid for an entity (`GET /api/activities`), add note, delete own note.
+- `useOpenFromLink(items, open)`: handles `?open=<id>` deep links and the `vms:open-record` event from the bell.
+
+### Maintenance record UI (`components/maintenance/`)
+| Component | Role |
+|---|---|
+| `RecordPage` | Full page for one Corrective/Preventive record: header, `RecordTabs` (`General Info`, `CM k`/`Preventive k`, locked tabs greyed), `?tab=` in the URL, `?open=<item id>` jumps to that item's tab. |
+| `RecordTabs`, `LockedNotice` | Tab strip and the "locked until …" message. |
+| `GeneralInfo` | Read-only service info, link to the Service Number, finished tickets with CM report download. |
+| `CorrectiveTicketPanel` | One CM tab: log form, ticket-count dialog, Update Ticket, Resolved (→ report page), Close/Reopen inline, delete, SLA countdown, `ActivityHistory`. Exports `correctiveTabs`, `reportPagePath`, `reportPdfPath`. |
+| `PreventiveVisitPanel` | One Preventive tab: visit form, checklist, Complete visit (warns about unticked steps, optional customer email), `ActivityHistory`. |
+| `CmReportEditor` | The CM report page (below). |
+
+### Dashboard components (`components/dashboard/`)
+`KpiStrip`, `ChartCard` (+ `Legend`, `EmptyChart`), `GroupedBarChart`, `StackedBarChart`, `DonutChart`,
+`TargetsPanel`, `chartUtils` (`SERIES` palette, `INK`, `niceTicks`, `compactNumber`). Charts are hand-drawn
+SVG — no chart library.
+
+### Products (`components/products/targets.tsx`)
+`percentOf`, `Achievement` (progress bar), `TargetDialog` (create/edit a target; defaults to the whole year).
+
+## CM report editor bridge
+
+`CmReportEditor` hosts `src/report/cm-report.html` in an iframe
+(`/api/maintenance/corrective/report-template?storage=off&toolbar=off`) and talks to it with
+`postMessage` (same origin):
+
+| Direction | Message | Use |
+|---|---|---|
+| app → frame | `cm:setData { data }` | Load the saved draft or the prefill. |
+| app → frame | `cm:getData` → frame replies `cm:data { data }` | Read the current data before Confirm. |
+| app → frame | `cm:setLocked { keys }` | Lock fixed template text (`CM_FIXED_FIELDS`). |
+| app → frame | `cm:setEditable { value }` | Read-only when not editable (Closed / locked / no permission). |
+| app → frame | `cm:guides { value }` | Outline editable fields. |
+| app → frame | `cm:highlight { targets }`, `cm:focus { target }` | Mark missing values red, scroll to one. |
+| frame → app | `cm:ready` | Frame loaded. |
+| frame → app | `cm:change { data }` | After every edit (debounced) → autosave `PUT …/report` after 2.5 s. |
+| frame → app | `cm:activity` | At most every 15 s while typing → handled by `SessionTimeout`, counts as session activity. |
+
+The side panel shows save state, a *Show fields / Hide fields* toggle (`cm:guides`), the **What to fill in**
+checklist (`cmChecklist`), *notify customer*, **Confirm**, and a download of the last confirmed PDF. Confirm → on success downloads the PDF and returns to the
+ticket's CM tab; on 400 it highlights `details.problems`.
+
+## Styling conventions
+
+- Tailwind utility classes with literal hex colours: navy shell, `#FF2224` brand accent, `#1668AC` links and
+  primary actions, `#D9DEE3` borders, `#2B3036` headings.
+- Grid toolbar buttons are uppercase, 12.5 px, semibold.
+- Money always through `formatCurrency` / `MoneyInput`; dates through `formatDate` (calendar days, UTC) or
+  `formatDateTime` (local time).
